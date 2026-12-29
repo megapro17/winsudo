@@ -93,3 +93,15 @@ dotnet run --project tools/WinSudo.Build -- --bundle-only # только winsudo
 
 Структура: `src/Core/*.cs` — общее ядро (C# 5), `src/Program.cs` — exe, `template/` — PS-обёртка,
 `tools/WinSudo.Build/` — C#-бандлер. `winsudo.ps1` генерируется бандлером.
+
+## Проводник (`explorer.exe`)
+
+`winsudo -e "start explorer.exe C:\Windows"` создаёт процесс, но окно папки обслуживает
+существующий пользовательский shell/COM-фабрика (`explorer.exe /factory,{...} -Embedding`).
+Проверено в VM: даже при запуске из-под SYSTEM-токена новый factory-процесс получает обычный
+пользовательский токен (`Администратор`), поэтому окно Проводника работает без all-access прав
+(например, на `C:\System Volume Information` может быть «Отказано в доступе»).
+
+Для GUI-доступа к защищённым файлам запускайте отдельное приложение через winsudo
+(`7zFM.exe`, `notepad.exe`, Total Commander и т.п.). Чтобы получить именно Проводник под
+SYSTEM, нужен запуск без существующего пользовательского shell / в отдельной сессии (в VM).
