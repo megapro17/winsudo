@@ -34,6 +34,8 @@ function Invoke-WinSudo {
   $enableAllPrivs = $true
   $execMode = $false
   $shellPref = ''
+  $explorerMode = $false
+  $explorerWatch = $false
   $sawAdmin = $false
   $sawTI = $false
   $script:__wsUsageError = $false
@@ -49,6 +51,8 @@ function Invoke-WinSudo {
     elseif ($l -eq '-k' -or $l -eq '--notoken') { $useAllToken = $false; $i++ }
     elseif ($l -eq '-p' -or $l -eq '--nopriv') { $enableAllPrivs = $false; $i++ }
     elseif ($l -eq '-e' -or $l -eq '--exec') { $execMode = $true; $i++ }
+    elseif ($l -eq '--explorer') { $explorerMode = $true; $i++ }
+    elseif ($l -eq '--explorer-watch') { $explorerMode = $true; $explorerWatch = $true; $i++ }
     elseif ($l -eq '--shell' -or $l.StartsWith('--shell=')) {
       $val = ''
       if ($l -eq '--shell') {
@@ -85,6 +89,7 @@ Usage: winsudo.ps1 [options] [command]
   -p, --nopriv            do not enable all privileges on result token
   -e, --exec              run command non-interactively, inherit stdio, return exit code
       --shell MODE        shell: auto|wt|powershell|pwsh|cmd (auto default)
+      --explorer          close all Explorer windows, open SYSTEM Explorer, restore after close
   -h, --help              this help
 Default: SYSTEM user with all documented privileges and well-known groups.
 "@
@@ -166,6 +171,56 @@ Default: SYSTEM user with all documented privileges and well-known groups.
     Add-Type -TypeDefinition @'
 //__CSHARP_SOURCE__
 '@
+  }
+
+  if ($explorerMode -and -not $explorerWatch) {
+    $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    if (-not (Test-Path -LiteralPath $ps)) { $ps = Join-Path $PSHOME 'powershell.exe' }
+    $wargs = @($rawArgs) + '--explorer-watch'
+    if (-not [string]::IsNullOrEmpty($__wsSelfPath) -and (Test-Path -LiteralPath $__wsSelfPath)) {
+      $argLine = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$__wsSelfPath`""
+      foreach ($wa in $wargs) { $argLine += ' ' + (Quote-WinArg ([string]$wa)) }
+      Start-Process -FilePath $ps -ArgumentList $argLine -WindowStyle Hidden | Out-Null
+      return 0
+    }
+    $body2 = (Get-Item function:Invoke-WinSudo).ScriptBlock.ToString()
+    $boot2 = 'Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue' + "`n" +
+      'function global:Invoke-WinSudo {' + "`n" + $body2 + "`n}`n" +
+      '`$r=Invoke-WinSudo @args' + "`n" + 'if(`$r -ne 0){exit `$r}' + "`n"
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('winsudo-watch-' + [Guid]::NewGuid().ToString('N') + '.ps1')
+    [IO.File]::WriteAllText($tmp, $boot2, [Text.Encoding]::ASCII)
+    [IO.File]::SetAttributes($tmp, [IO.FileAttributes]::Temporary)
+    $argLine = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$tmp`""
+    foreach ($wa in $wargs) { $argLine += ' ' + (Quote-WinArg ([string]$wa)) }
+    Start-Process -FilePath $ps -ArgumentList $argLine -WindowStyle Hidden | Out-Null
+    return 0
+  }
+
+  if ($explorerMode) {
+    $cwd0 = (Get-Location).ProviderPath
+    if ([string]::IsNullOrEmpty($cwd0)) { $cwd0 = [Environment]::CurrentDirectory }
+    $regKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+    $oldAuto = (Get-ItemProperty -Path $regKey -Name AutoRestartShell -ErrorAction SilentlyContinue).AutoRestartShell
+    $rcOut = 0
+    try {
+      Set-ItemProperty -Path $regKey -Name AutoRestartShell -Value 0 -Type DWord -ErrorAction SilentlyContinue
+      for ($k = 0; $k -lt 20; $k++) {
+        $eps = @(Get-Process explorer -ErrorAction SilentlyContinue)
+        if ($eps.Count -eq 0) { break }
+        $eps | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 100
+      }
+      $rcOut = [WinSudo.Elevator]::Launch($access, $useAllToken, $enableAllPrivs, 'explorer.exe "' + $cwd0 + '"', $cwd0, $true, 'cmd')
+      Start-Sleep -Milliseconds 1500
+      $seen = (@(Get-Process explorer -ErrorAction SilentlyContinue).Count -gt 0)
+      while ($seen -and (@(Get-Process explorer -ErrorAction SilentlyContinue).Count -gt 0)) { Start-Sleep -Milliseconds 400 }
+    } finally {
+      Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+      if ($null -eq $oldAuto) { Remove-ItemProperty -Path $regKey -Name AutoRestartShell -ErrorAction SilentlyContinue }
+      else { Set-ItemProperty -Path $regKey -Name AutoRestartShell -Value ([int]$oldAuto) -Type DWord -ErrorAction SilentlyContinue }
+      Start-Process -FilePath 'explorer.exe' | Out-Null
+    }
+    return $rcOut
   }
 
   if ($env:WINSUDO_ATTACH -eq '1') {

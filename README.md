@@ -26,6 +26,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.gith
 | `-p`, `--nopriv` | не включать все привилегии |
 | `-e`, `--exec` | неинтерактивно, наследует stdio, возвращает exit code (по умолчанию cmd) |
 | `--shell MODE` | `auto` (по умолчанию) / `wt` / `powershell` / `pwsh` / `cmd` |
+| `--explorer` | скрытый watcher: закрыть все Проводники, открыть SYSTEM-Проводник в текущей папке и вернуть обычный после закрытия всех окон |
 | `-h`, `--help` | справка |
 
 `auto`: Windows Terminal → Windows PowerShell → pwsh → cmd. `powershell` — встроенный 5.1,

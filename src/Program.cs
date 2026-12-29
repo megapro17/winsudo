@@ -58,6 +58,7 @@ internal static class Program
     Console.WriteLine("  -p, --nopriv            do not enable all privileges");
     Console.WriteLine("  -e, --exec              run command non-interactively, inherit stdio, return exit code");
     Console.WriteLine("      --shell MODE        shell: auto|wt|powershell|pwsh|cmd (auto default)");
+    Console.WriteLine("      --explorer          close all Explorer windows, open SYSTEM Explorer, restore after close");
     Console.WriteLine("  -h, --help              this help");
     Console.WriteLine("Default: SYSTEM user with all documented privileges and well-known groups.");
   }
@@ -83,6 +84,72 @@ internal static class Program
     return null;
   }
 
+  private static void RunQuiet(string file, string args, bool capture, out string stdout)
+  {
+    ProcessStartInfo psi = new ProcessStartInfo(file, args);
+    psi.UseShellExecute = false;
+    psi.CreateNoWindow = true;
+    if (capture) { psi.RedirectStandardOutput = true; psi.RedirectStandardError = true; }
+    using (Process p = Process.Start(psi))
+    {
+      stdout = capture ? p.StandardOutput.ReadToEnd() : "";
+      p.WaitForExit();
+    }
+  }
+
+  private static int RunExplorerMode(int access, bool useAllToken, bool enableAllPrivs, string cwd)
+  {
+    string regPath = @"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon";
+    string q;
+    RunQuiet("reg.exe", "query \"" + regPath + "\" /v AutoRestartShell", true, out q);
+    string oldVal = null;
+    System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(q, @"AutoRestartShell\s+REG_DWORD\s+0x([0-9a-fA-F]+)");
+    if (m.Success) oldVal = m.Groups[1].Value;
+    string dummy;
+    int rc = 0;
+    try
+    {
+      RunQuiet("reg.exe", "add \"" + regPath + "\" /v AutoRestartShell /t REG_DWORD /d 0 /f", false, out dummy);
+      for (int k = 0; k < 20; k++)
+      {
+        Process[] eps = Process.GetProcessesByName("explorer");
+        if (eps.Length == 0) break;
+        foreach (Process e in eps) { try { e.Kill(); } catch { } }
+        System.Threading.Thread.Sleep(100);
+      }
+      rc = Elevator.Launch(access, useAllToken, enableAllPrivs, "explorer.exe \"" + cwd + "\"", cwd, true, "cmd");
+      System.Threading.Thread.Sleep(1500);
+      bool seen = Process.GetProcessesByName("explorer").Length > 0;
+      while (seen && Process.GetProcessesByName("explorer").Length > 0) System.Threading.Thread.Sleep(400);
+    }
+    finally
+    {
+      foreach (Process e in Process.GetProcessesByName("explorer")) { try { e.Kill(); } catch { } }
+      if (oldVal != null) RunQuiet("reg.exe", "add \"" + regPath + "\" /v AutoRestartShell /t REG_DWORD /d " + oldVal + " /f", false, out dummy);
+      else RunQuiet("reg.exe", "delete \"" + regPath + "\" /v AutoRestartShell /f", false, out dummy);
+      try { Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = true }); } catch { }
+    }
+    return rc;
+  }
+
+  private static int SpawnExplorerWatcher(string[] args)
+  {
+    string exe = GetExePath();
+    string prefix = "";
+    if (Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+    {
+      string entry = Assembly.GetEntryAssembly().Location;
+      prefix = QuoteArg(entry) + " ";
+    }
+    string argLine = prefix + JoinQuoted(args) + " --explorer-watch";
+    ProcessStartInfo psi = new ProcessStartInfo(exe, argLine);
+    psi.UseShellExecute = false;
+    psi.CreateNoWindow = true;
+    psi.WindowStyle = ProcessWindowStyle.Hidden;
+    Process.Start(psi);
+    return 0;
+  }
+
   private static int Main(string[] args)
   {
     int access = Elevator.AccessSystem;
@@ -91,6 +158,8 @@ internal static class Program
     bool elevatedFlag = false;
     bool help = false;
     bool execMode = false;
+    bool explorerMode = false;
+    bool explorerWatch = false;
     bool sawAdmin = false;
     bool sawTI = false;
     string shellPref = "";
@@ -102,6 +171,8 @@ internal static class Program
       if (l == "--elevated") { elevatedFlag = true; continue; }
       if (l == "-h" || l == "--help") { help = true; continue; }
       if (l == "-e" || l == "--exec") { execMode = true; continue; }
+      if (l == "--explorer") { explorerMode = true; continue; }
+      if (l == "--explorer-watch") { explorerMode = true; explorerWatch = true; continue; }
       if (l == "--shell" || l.StartsWith("--shell=", StringComparison.Ordinal))
       {
         string val;
@@ -185,6 +256,11 @@ internal static class Program
     }
 
     string cwd = Directory.GetCurrentDirectory();
+    if (explorerMode)
+    {
+      if (!explorerWatch) return SpawnExplorerWatcher(args);
+      return RunExplorerMode(access, useAllToken, enableAllPrivs, cwd);
+    }
     int rc = Elevator.Launch(access, useAllToken, enableAllPrivs, command, cwd, execMode, shellPref);
     if (execMode)
     {
