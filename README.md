@@ -25,30 +25,33 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.gith
 | `-k`, `--notoken` | без all-access токена (обычный SYSTEM) |
 | `-p`, `--nopriv` | не включать все привилегии |
 | `-e`, `--exec` | неинтерактивно, наследует stdio, возвращает exit code (по умолчанию cmd) |
-| `--shell MODE` | `auto` (по умолчанию) / `wt` / `powershell` / `cmd` |
+| `--shell MODE` | `auto` (по умолчанию) / `wt` / `powershell` / `pwsh` / `cmd` |
 | `-h`, `--help` | справка |
 
-`auto`: Windows Terminal (`wt.exe`), если найден, иначе Windows PowerShell, иначе `cmd.exe`.
-С командой или `-e` по умолчанию используется `cmd.exe`; `--shell powershell` переключает
-`-e` на PowerShell, `--shell wt` с `-e` — ошибка. `-a` и `-t` взаимоисключающие.
-Ошибки аргументов возвращают exit code 2.
+`auto`: Windows Terminal → Windows PowerShell → pwsh → cmd. `powershell` — встроенный 5.1,
+`pwsh` — PowerShell 7 (если установлен). С командой/`-e` по умолчанию `cmd.exe`;
+`--shell powershell|pwsh` переключает `-e` на PowerShell, `--shell wt` с `-e` — ошибка.
+`-a` и `-t` взаимоисключающие. Ошибки аргументов — exit code 2; внутренняя ошибка winsudo
+в `-e` — exit code 125 (команда сохраняет свой exit code).
 
 Примеры:
 
 ```powershell
 .\winsudo.ps1                         # auto: WT -> PowerShell -> cmd
 .\winsudo.ps1 --shell powershell      # классическое окно Windows PowerShell
+.\winsudo.ps1 --shell pwsh             # PowerShell 7 (если установлен)
 .\winsudo.ps1 --shell cmd             # окно cmd.exe
 .\winsudo.ps1 -t                      # TrustedInstaller
 winsudo.exe -e "whoami /all"          # неинтерактивно (cmd)
 winsudo.exe -e --shell powershell "whoami /all"
+winsudo.exe -e --shell pwsh "whoami /all"
 ```
 
 ## Переменные среды
 
 | Переменная | Значение |
 |---|---|
-| `WINSUDO_SHELL` | `auto` / `wt` / `powershell` / `cmd` — выбор оболочки (CLI `--shell` важнее) |
+| `WINSUDO_SHELL` | `auto` / `wt` / `powershell` / `pwsh` / `cmd` — выбор оболочки (CLI `--shell` важнее) |
 
 ```powershell
 $env:WINSUDO_SHELL='cmd'

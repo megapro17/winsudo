@@ -58,6 +58,17 @@ internal static class ProcessLauncher
     return FindOnPath("powershell.exe");
   }
 
+  private static string FindPwsh()
+  {
+    string pf = Environment.GetEnvironmentVariable("ProgramFiles");
+    if (!string.IsNullOrEmpty(pf))
+    {
+      string p = Path.Combine(pf, "PowerShell", "7", "pwsh.exe");
+      if (File.Exists(p)) return p;
+    }
+    return FindOnPath("pwsh.exe");
+  }
+
   private static string FindCmd()
   {
     string c = Environment.GetEnvironmentVariable("ComSpec");
@@ -110,7 +121,8 @@ internal static class ProcessLauncher
     if (string.IsNullOrEmpty(s)) return "";
     s = s.Trim().ToLowerInvariant();
     if (s == "auto") return "";
-    if (s == "ps" || s == "pwsh" || s == "powershell") return "powershell";
+    if (s == "ps" || s == "powershell") return "powershell";
+    if (s == "pwsh") return "pwsh";
     if (s == "windowsterminal") return "wt";
     if (s == "wt" || s == "cmd") return s;
     return "";
@@ -133,11 +145,13 @@ internal static class ProcessLauncher
     bool auto = pref.Length == 0;
     bool wantWt = auto || pref == "wt";
     bool wantPs = auto || pref == "powershell";
+    bool wantPwsh = auto || pref == "pwsh";
     bool wantCmd = auto || pref == "cmd";
     string wt = FindWt();
     string ps = FindPowerShell();
+    string pwsh = FindPwsh();
     string cmd = FindCmd();
-    // Default: Windows Terminal if available, then PowerShell, then cmd.
+    // Default: Windows Terminal -> Windows PowerShell -> pwsh -> cmd.
     if (wantWt && !string.IsNullOrEmpty(wt))
     {
       Cand c = new Cand(); c.Path = wt; c.Kind = 0; list.Add(c);
@@ -145,6 +159,10 @@ internal static class ProcessLauncher
     if (wantPs && !string.IsNullOrEmpty(ps))
     {
       Cand c = new Cand(); c.Path = ps; c.Kind = 1; list.Add(c);
+    }
+    if (wantPwsh && !string.IsNullOrEmpty(pwsh))
+    {
+      Cand c = new Cand(); c.Path = pwsh; c.Kind = 1; list.Add(c);
     }
     if (wantCmd && !string.IsNullOrEmpty(cmd))
     {
@@ -162,22 +180,24 @@ internal static class ProcessLauncher
     stage = 6;
     if (exec)
     {
-      if (command.Length == 0) return 6;
+      stage = 0;
+      if (command.Length == 0) { stage = 6; return 125; }
       string pref = NormalizeShell(shellPref);
       if (pref.Length == 0) pref = NormalizeShell(Environment.GetEnvironmentVariable("WINSUDO_SHELL"));
-      if (pref == "wt") { stage = 8; return 8; }
+      if (pref == "wt") { stage = 8; return 125; }
       string app;
       string line;
-      if (pref == "powershell")
+      if (pref == "powershell" || pref == "pwsh")
       {
-        app = FindPowerShell();
-        if (string.IsNullOrEmpty(app)) return 6;
-        line = QuoteArg(app) + " -NoLogo -NoProfile -Command " + QuoteArg(command);
+        app = pref == "pwsh" ? FindPwsh() : FindPowerShell();
+        if (string.IsNullOrEmpty(app)) { stage = 6; return 125; }
+        string wrapped = command + "; $__wsOk=$?; $__wsEc=$LASTEXITCODE; if ($null -ne $__wsEc) { exit $__wsEc }; if (-not $__wsOk) { exit 1 }";
+        line = QuoteArg(app) + " -NoLogo -NoProfile -Command " + QuoteArg(wrapped);
       }
       else
       {
         app = FindCmd();
-        if (string.IsNullOrEmpty(app)) return 6;
+        if (string.IsNullOrEmpty(app)) { stage = 6; return 125; }
         line = QuoteArg(app) + " /d /s /c \"" + command + "\"";
       }
       StringBuilder ec = new StringBuilder(line);
@@ -187,7 +207,9 @@ internal static class ProcessLauncher
       esi.wShowWindow = 0;
       PROCESS_INFORMATION epi;
       if (!Native.CreateProcessW(app, ec, IntPtr.Zero, IntPtr.Zero, true, 0x00000004, IntPtr.Zero, cwd, ref esi, out epi))
-        return 6;
+      {
+        stage = 6; return 125;
+      }
       try
       {
         if (primaryToken != IntPtr.Zero)
@@ -202,14 +224,13 @@ internal static class ProcessLauncher
           if (st != 0)
           {
             Native.TerminateProcess(epi.hProcess, 0xFFFFFFFF);
-            return 7;
+            stage = 7; return 125;
           }
         }
         Native.ResumeThread(epi.hThread);
         Native.WaitForSingleObject(epi.hProcess, 0xFFFFFFFF);
         uint code;
-        if (!Native.GetExitCodeProcess(epi.hProcess, out code)) return 6;
-        stage = 0;
+        if (!Native.GetExitCodeProcess(epi.hProcess, out code)) { stage = 6; return 125; }
         return (int)code;
       }
       finally

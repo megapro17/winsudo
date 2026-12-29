@@ -8,6 +8,8 @@ public static class Elevator
   public const int AccessSystem = 1;
   public const int AccessTrustedInstaller = 2;
 
+  public static int LastStage { get; private set; }
+
   public static bool IsCurrentAdmin()
   {
     return TokenService.IsCurrentAdmin();
@@ -15,6 +17,7 @@ public static class Elevator
 
   public static int Launch(int access, bool useAllToken, bool enableAllPrivs, string command, string cwd, bool exec, string shellPref)
   {
+    LastStage = 0;
     IntPtr primary = IntPtr.Zero;
     int stage = 0;
     try
@@ -27,11 +30,20 @@ public static class Elevator
       {
         if (!TokenService.AcquirePrimary(access, useAllToken, out primary, out stage))
         {
-          return stage == 0 ? 20 : stage;
+          int st = stage == 0 ? 20 : stage;
+          LastStage = st;
+          return exec ? 125 : st;
         }
         if (enableAllPrivs) TokenService.AdjustPrivs(primary, TokenService.RangePrivs(2, 36));
       }
-      return ProcessLauncher.Spawn(command, cwd, primary, exec, shellPref, out stage);
+      int rc = ProcessLauncher.Spawn(command, cwd, primary, exec, shellPref, out stage);
+      if (exec)
+      {
+        if (stage != 0) { LastStage = stage; return 125; }
+        return rc;
+      }
+      LastStage = rc;
+      return rc;
     }
     finally
     {

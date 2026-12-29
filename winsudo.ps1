@@ -56,10 +56,10 @@ function Invoke-WinSudo {
         $val = [string]$rawArgs[$i + 1]; $i += 2
       } else { $val = $a.Substring(8); $i++ }
       $v = $val.Trim().ToLowerInvariant()
-      if ($v -eq 'ps' -or $v -eq 'pwsh') { $v = 'powershell' }
+      if ($v -eq 'ps') { $v = 'powershell' }
       elseif ($v -eq 'windowsterminal') { $v = 'wt' }
       if ($v -eq 'auto' -or $v -eq '') { $shellPref = '' }
-      elseif ($v -eq 'wt' -or $v -eq 'powershell' -or $v -eq 'cmd') { $shellPref = $v }
+      elseif ($v -eq 'wt' -or $v -eq 'powershell' -or $v -eq 'pwsh' -or $v -eq 'cmd') { $shellPref = $v }
       else { Write-Error "winsudo: invalid --shell value '$val'"; $script:__wsUsageError = $true; return 2 }
     }
     elseif ($l -eq '--') {
@@ -84,7 +84,7 @@ Usage: winsudo.ps1 [options] [command]
   -k, --notoken           do not create all-access token (plain SYSTEM token)
   -p, --nopriv            do not enable all privileges on result token
   -e, --exec              run command non-interactively, inherit stdio, return exit code
-      --shell MODE        interactive shell: auto|wt|powershell|cmd (auto default)
+      --shell MODE        shell: auto|wt|powershell|pwsh|cmd (auto default)
   -h, --help              this help
 Default: SYSTEM user with all documented privileges and well-known groups.
 "@
@@ -101,7 +101,7 @@ Default: SYSTEM user with all documented privileges and well-known groups.
       $eff = $env:WINSUDO_SHELL
       if (-not [string]::IsNullOrEmpty($eff)) {
         $eff = $eff.Trim().ToLowerInvariant()
-        if ($eff -eq 'ps' -or $eff -eq 'pwsh') { $eff = 'powershell' }
+        if ($eff -eq 'ps') { $eff = 'powershell' }
         elseif ($eff -eq 'windowsterminal') { $eff = 'wt' }
         elseif ($eff -eq 'auto' -or $eff -eq '') { $eff = '' }
       }
@@ -171,12 +171,14 @@ public static class Elevator
 public const int AccessAdmin = 0;
 public const int AccessSystem = 1;
 public const int AccessTrustedInstaller = 2;
+public static int LastStage { get; private set; }
 public static bool IsCurrentAdmin()
 {
 return TokenService.IsCurrentAdmin();
 }
 public static int Launch(int access, bool useAllToken, bool enableAllPrivs, string command, string cwd, bool exec, string shellPref)
 {
+LastStage = 0;
 IntPtr primary = IntPtr.Zero;
 int stage = 0;
 try
@@ -189,11 +191,20 @@ else
 {
 if (!TokenService.AcquirePrimary(access, useAllToken, out primary, out stage))
 {
-return stage == 0 ? 20 : stage;
+int st = stage == 0 ? 20 : stage;
+LastStage = st;
+return exec ? 125 : st;
 }
 if (enableAllPrivs) TokenService.AdjustPrivs(primary, TokenService.RangePrivs(2, 36));
 }
-return ProcessLauncher.Spawn(command, cwd, primary, exec, shellPref, out stage);
+int rc = ProcessLauncher.Spawn(command, cwd, primary, exec, shellPref, out stage);
+if (exec)
+{
+if (stage != 0) { LastStage = stage; return 125; }
+return rc;
+}
+LastStage = rc;
+return rc;
 }
 finally
 {
@@ -352,6 +363,16 @@ string p = Path.Combine(SystemRoot(), "System32", "WindowsPowerShell", "v1.0", "
 if (File.Exists(p)) return p;
 return FindOnPath("powershell.exe");
 }
+private static string FindPwsh()
+{
+string pf = Environment.GetEnvironmentVariable("ProgramFiles");
+if (!string.IsNullOrEmpty(pf))
+{
+string p = Path.Combine(pf, "PowerShell", "7", "pwsh.exe");
+if (File.Exists(p)) return p;
+}
+return FindOnPath("pwsh.exe");
+}
 private static string FindCmd()
 {
 string c = Environment.GetEnvironmentVariable("ComSpec");
@@ -400,7 +421,8 @@ private static string NormalizeShell(string s)
 if (string.IsNullOrEmpty(s)) return "";
 s = s.Trim().ToLowerInvariant();
 if (s == "auto") return "";
-if (s == "ps" || s == "pwsh" || s == "powershell") return "powershell";
+if (s == "ps" || s == "powershell") return "powershell";
+if (s == "pwsh") return "pwsh";
 if (s == "windowsterminal") return "wt";
 if (s == "wt" || s == "cmd") return s;
 return "";
@@ -422,9 +444,11 @@ if (pref.Length == 0) pref = NormalizeShell(Environment.GetEnvironmentVariable("
 bool auto = pref.Length == 0;
 bool wantWt = auto || pref == "wt";
 bool wantPs = auto || pref == "powershell";
+bool wantPwsh = auto || pref == "pwsh";
 bool wantCmd = auto || pref == "cmd";
 string wt = FindWt();
 string ps = FindPowerShell();
+string pwsh = FindPwsh();
 string cmd = FindCmd();
 if (wantWt && !string.IsNullOrEmpty(wt))
 {
@@ -433,6 +457,10 @@ Cand c = new Cand(); c.Path = wt; c.Kind = 0; list.Add(c);
 if (wantPs && !string.IsNullOrEmpty(ps))
 {
 Cand c = new Cand(); c.Path = ps; c.Kind = 1; list.Add(c);
+}
+if (wantPwsh && !string.IsNullOrEmpty(pwsh))
+{
+Cand c = new Cand(); c.Path = pwsh; c.Kind = 1; list.Add(c);
 }
 if (wantCmd && !string.IsNullOrEmpty(cmd))
 {
@@ -449,22 +477,24 @@ internal static int Spawn(string command, string cwd, IntPtr primaryToken, bool 
 stage = 6;
 if (exec)
 {
-if (command.Length == 0) return 6;
+stage = 0;
+if (command.Length == 0) { stage = 6; return 125; }
 string pref = NormalizeShell(shellPref);
 if (pref.Length == 0) pref = NormalizeShell(Environment.GetEnvironmentVariable("WINSUDO_SHELL"));
-if (pref == "wt") { stage = 8; return 8; }
+if (pref == "wt") { stage = 8; return 125; }
 string app;
 string line;
-if (pref == "powershell")
+if (pref == "powershell" || pref == "pwsh")
 {
-app = FindPowerShell();
-if (string.IsNullOrEmpty(app)) return 6;
-line = QuoteArg(app) + " -NoLogo -NoProfile -Command " + QuoteArg(command);
+app = pref == "pwsh" ? FindPwsh() : FindPowerShell();
+if (string.IsNullOrEmpty(app)) { stage = 6; return 125; }
+string wrapped = command + "; $__wsOk=$?; $__wsEc=$LASTEXITCODE; if ($null -ne $__wsEc) { exit $__wsEc }; if (-not $__wsOk) { exit 1 }";
+line = QuoteArg(app) + " -NoLogo -NoProfile -Command " + QuoteArg(wrapped);
 }
 else
 {
 app = FindCmd();
-if (string.IsNullOrEmpty(app)) return 6;
+if (string.IsNullOrEmpty(app)) { stage = 6; return 125; }
 line = QuoteArg(app) + " /d /s /c \"" + command + "\"";
 }
 StringBuilder ec = new StringBuilder(line);
@@ -474,7 +504,9 @@ esi.dwFlags = 1;
 esi.wShowWindow = 0;
 PROCESS_INFORMATION epi;
 if (!Native.CreateProcessW(app, ec, IntPtr.Zero, IntPtr.Zero, true, 0x00000004, IntPtr.Zero, cwd, ref esi, out epi))
-return 6;
+{
+stage = 6; return 125;
+}
 try
 {
 if (primaryToken != IntPtr.Zero)
@@ -489,14 +521,13 @@ finally { TokenService.EndAssign(); }
 if (st != 0)
 {
 Native.TerminateProcess(epi.hProcess, 0xFFFFFFFF);
-return 7;
+stage = 7; return 125;
 }
 }
 Native.ResumeThread(epi.hThread);
 Native.WaitForSingleObject(epi.hProcess, 0xFFFFFFFF);
 uint code;
-if (!Native.GetExitCodeProcess(epi.hProcess, out code)) return 6;
-stage = 0;
+if (!Native.GetExitCodeProcess(epi.hProcess, out code)) { stage = 6; return 125; }
 return (int)code;
 }
 finally
@@ -999,6 +1030,9 @@ for (int i = 0; i < alloc.Count; i++) Native.LocalFree(alloc[i]);
   $cwd = (Get-Location).ProviderPath
   if ([string]::IsNullOrEmpty($cwd)) { $cwd = [Environment]::CurrentDirectory }
   $rc = [WinSudo.Elevator]::Launch($access, $useAllToken, $enableAllPrivs, $command, $cwd, $execMode, $shellPref)
+  if ($execMode -and ([WinSudo.Elevator]::LastStage -ne 0)) {
+    [Console]::Error.WriteLine(("winsudo: failed (stage {0})" -f [WinSudo.Elevator]::LastStage))
+  }
   return $rc
 }
 

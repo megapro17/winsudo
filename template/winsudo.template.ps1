@@ -56,10 +56,10 @@ function Invoke-WinSudo {
         $val = [string]$rawArgs[$i + 1]; $i += 2
       } else { $val = $a.Substring(8); $i++ }
       $v = $val.Trim().ToLowerInvariant()
-      if ($v -eq 'ps' -or $v -eq 'pwsh') { $v = 'powershell' }
+      if ($v -eq 'ps') { $v = 'powershell' }
       elseif ($v -eq 'windowsterminal') { $v = 'wt' }
       if ($v -eq 'auto' -or $v -eq '') { $shellPref = '' }
-      elseif ($v -eq 'wt' -or $v -eq 'powershell' -or $v -eq 'cmd') { $shellPref = $v }
+      elseif ($v -eq 'wt' -or $v -eq 'powershell' -or $v -eq 'pwsh' -or $v -eq 'cmd') { $shellPref = $v }
       else { Write-Error "winsudo: invalid --shell value '$val'"; $script:__wsUsageError = $true; return 2 }
     }
     elseif ($l -eq '--') {
@@ -84,7 +84,7 @@ Usage: winsudo.ps1 [options] [command]
   -k, --notoken           do not create all-access token (plain SYSTEM token)
   -p, --nopriv            do not enable all privileges on result token
   -e, --exec              run command non-interactively, inherit stdio, return exit code
-      --shell MODE        interactive shell: auto|wt|powershell|cmd (auto default)
+      --shell MODE        shell: auto|wt|powershell|pwsh|cmd (auto default)
   -h, --help              this help
 Default: SYSTEM user with all documented privileges and well-known groups.
 "@
@@ -101,7 +101,7 @@ Default: SYSTEM user with all documented privileges and well-known groups.
       $eff = $env:WINSUDO_SHELL
       if (-not [string]::IsNullOrEmpty($eff)) {
         $eff = $eff.Trim().ToLowerInvariant()
-        if ($eff -eq 'ps' -or $eff -eq 'pwsh') { $eff = 'powershell' }
+        if ($eff -eq 'ps') { $eff = 'powershell' }
         elseif ($eff -eq 'windowsterminal') { $eff = 'wt' }
         elseif ($eff -eq 'auto' -or $eff -eq '') { $eff = '' }
       }
@@ -170,6 +170,9 @@ Default: SYSTEM user with all documented privileges and well-known groups.
   $cwd = (Get-Location).ProviderPath
   if ([string]::IsNullOrEmpty($cwd)) { $cwd = [Environment]::CurrentDirectory }
   $rc = [WinSudo.Elevator]::Launch($access, $useAllToken, $enableAllPrivs, $command, $cwd, $execMode, $shellPref)
+  if ($execMode -and ([WinSudo.Elevator]::LastStage -ne 0)) {
+    [Console]::Error.WriteLine(("winsudo: failed (stage {0})" -f [WinSudo.Elevator]::LastStage))
+  }
   return $rc
 }
 

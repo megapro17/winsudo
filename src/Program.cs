@@ -57,7 +57,7 @@ internal static class Program
     Console.WriteLine("  -k, --notoken           do not create all-access token");
     Console.WriteLine("  -p, --nopriv            do not enable all privileges");
     Console.WriteLine("  -e, --exec              run command non-interactively, inherit stdio, return exit code");
-    Console.WriteLine("      --shell MODE        interactive shell: auto|wt|powershell|cmd (auto default)");
+    Console.WriteLine("      --shell MODE        shell: auto|wt|powershell|pwsh|cmd (auto default)");
     Console.WriteLine("  -h, --help              this help");
     Console.WriteLine("Default: SYSTEM user with all documented privileges and well-known groups.");
   }
@@ -76,7 +76,8 @@ internal static class Program
     if (string.IsNullOrEmpty(s)) return null;
     s = s.Trim().ToLowerInvariant();
     if (s == "auto") return "";
-    if (s == "ps" || s == "pwsh" || s == "powershell") return "powershell";
+    if (s == "ps" || s == "powershell") return "powershell";
+    if (s == "pwsh") return "pwsh";
     if (s == "windowsterminal") return "wt";
     if (s == "wt" || s == "cmd") return s;
     return null;
@@ -185,7 +186,12 @@ internal static class Program
 
     string cwd = Directory.GetCurrentDirectory();
     int rc = Elevator.Launch(access, useAllToken, enableAllPrivs, command, cwd, execMode, shellPref);
-    if (rc != 0 && !execMode) Console.Error.WriteLine("winsudo: failed (stage " + rc + ")");
+    if (execMode)
+    {
+      if (Elevator.LastStage != 0) Console.Error.WriteLine("winsudo: failed (stage " + Elevator.LastStage + ")");
+      return rc;
+    }
+    if (rc != 0) Console.Error.WriteLine("winsudo: failed (stage " + rc + ")");
     return rc;
   }
 }
