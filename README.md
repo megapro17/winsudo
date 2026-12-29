@@ -24,30 +24,31 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.gith
 | `-t`, `--trustedinstaller` | TrustedInstaller |
 | `-k`, `--notoken` | без all-access токена (обычный SYSTEM) |
 | `-p`, `--nopriv` | не включать все привилегии |
-| `-e`, `--exec` | неинтерактивно: `cmd.exe /d /s /c`, наследует stdio, возвращает exit code |
-| `--ps`, `--powershell` | принудительно классическое окно Windows PowerShell |
-| `--cmd` | принудительно окно `cmd.exe` |
+| `-e`, `--exec` | неинтерактивно, наследует stdio, возвращает exit code (по умолчанию cmd) |
+| `--shell MODE` | `auto` (по умолчанию) / `wt` / `powershell` / `cmd` |
 | `-h`, `--help` | справка |
 
-Интерактивно по умолчанию: **auto** — Windows Terminal (`wt.exe`), если найден, иначе
-Windows PowerShell, иначе `cmd.exe`. С командой или `-e` используется `cmd.exe`.
+`auto`: Windows Terminal (`wt.exe`), если найден, иначе Windows PowerShell, иначе `cmd.exe`.
+С командой или `-e` по умолчанию используется `cmd.exe`; `--shell powershell` переключает
+`-e` на PowerShell, `--shell wt` с `-e` — ошибка. `-a` и `-t` взаимоисключающие.
+Ошибки аргументов возвращают exit code 2.
 
 Примеры:
 
 ```powershell
-.\winsudo.ps1                    # auto: WT -> PowerShell -> cmd
-.\winsudo.ps1 --ps               # классическое окно Windows PowerShell
-.\winsudo.ps1 --cmd              # окно cmd.exe
-.\winsudo.ps1 -t                 # TrustedInstaller
-winsudo.exe -e "whoami /all"     # неинтерактивно, вывод и exit code
-winsudo.exe -e -a "whoami /user"
+.\winsudo.ps1                         # auto: WT -> PowerShell -> cmd
+.\winsudo.ps1 --shell powershell      # классическое окно Windows PowerShell
+.\winsudo.ps1 --shell cmd             # окно cmd.exe
+.\winsudo.ps1 -t                      # TrustedInstaller
+winsudo.exe -e "whoami /all"          # неинтерактивно (cmd)
+winsudo.exe -e --shell powershell "whoami /all"
 ```
 
 ## Переменные среды
 
 | Переменная | Значение |
 |---|---|
-| `WINSUDO_SHELL` | `wt` / `powershell` / `cmd` — принудительный выбор интерактивной оболочки |
+| `WINSUDO_SHELL` | `auto` / `wt` / `powershell` / `cmd` — выбор оболочки (CLI `--shell` важнее) |
 
 ```powershell
 $env:WINSUDO_SHELL='cmd'

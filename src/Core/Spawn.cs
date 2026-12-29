@@ -105,6 +105,17 @@ internal static class ProcessLauncher
     return QuoteArg(cmd) + " /d /k " + command;
   }
 
+  private static string NormalizeShell(string s)
+  {
+    if (string.IsNullOrEmpty(s)) return "";
+    s = s.Trim().ToLowerInvariant();
+    if (s == "auto") return "";
+    if (s == "ps" || s == "pwsh" || s == "powershell") return "powershell";
+    if (s == "windowsterminal") return "wt";
+    if (s == "wt" || s == "cmd") return s;
+    return "";
+  }
+
   private static List<Cand> GetCandidates(string command, string shellPref)
   {
     List<Cand> list = new List<Cand>();
@@ -117,12 +128,11 @@ internal static class ProcessLauncher
       }
       return list;
     }
-    string pref = shellPref;
-    if (string.IsNullOrEmpty(pref)) pref = Environment.GetEnvironmentVariable("WINSUDO_SHELL");
-    if (!string.IsNullOrEmpty(pref)) pref = pref.Trim().ToLowerInvariant();
-    bool auto = string.IsNullOrEmpty(pref);
-    bool wantWt = auto || pref == "wt" || pref == "windowsterminal";
-    bool wantPs = auto || pref == "powershell" || pref == "ps" || pref == "pwsh";
+    string pref = NormalizeShell(shellPref);
+    if (pref.Length == 0) pref = NormalizeShell(Environment.GetEnvironmentVariable("WINSUDO_SHELL"));
+    bool auto = pref.Length == 0;
+    bool wantWt = auto || pref == "wt";
+    bool wantPs = auto || pref == "powershell";
     bool wantCmd = auto || pref == "cmd";
     string wt = FindWt();
     string ps = FindPowerShell();
@@ -140,7 +150,7 @@ internal static class ProcessLauncher
     {
       Cand c = new Cand(); c.Path = cmd; c.Kind = 2; list.Add(c);
     }
-    if (list.Count == 0 && !string.IsNullOrEmpty(cmd))
+    if (auto && list.Count == 0 && !string.IsNullOrEmpty(cmd))
     {
       Cand c = new Cand(); c.Path = cmd; c.Kind = 2; list.Add(c);
     }
@@ -152,16 +162,31 @@ internal static class ProcessLauncher
     stage = 6;
     if (exec)
     {
-      string cmd = FindCmd();
-      if (string.IsNullOrEmpty(cmd) || command.Length == 0) return 6;
-      string line = QuoteArg(cmd) + " /d /s /c \"" + command + "\"";
+      if (command.Length == 0) return 6;
+      string pref = NormalizeShell(shellPref);
+      if (pref.Length == 0) pref = NormalizeShell(Environment.GetEnvironmentVariable("WINSUDO_SHELL"));
+      if (pref == "wt") { stage = 8; return 8; }
+      string app;
+      string line;
+      if (pref == "powershell")
+      {
+        app = FindPowerShell();
+        if (string.IsNullOrEmpty(app)) return 6;
+        line = QuoteArg(app) + " -NoLogo -NoProfile -Command " + QuoteArg(command);
+      }
+      else
+      {
+        app = FindCmd();
+        if (string.IsNullOrEmpty(app)) return 6;
+        line = QuoteArg(app) + " /d /s /c \"" + command + "\"";
+      }
       StringBuilder ec = new StringBuilder(line);
       STARTUPINFO esi = new STARTUPINFO();
       esi.cb = Marshal.SizeOf(typeof(STARTUPINFO));
       esi.dwFlags = 1;
       esi.wShowWindow = 0;
       PROCESS_INFORMATION epi;
-      if (!Native.CreateProcessW(cmd, ec, IntPtr.Zero, IntPtr.Zero, true, 0x00000004, IntPtr.Zero, cwd, ref esi, out epi))
+      if (!Native.CreateProcessW(app, ec, IntPtr.Zero, IntPtr.Zero, true, 0x00000004, IntPtr.Zero, cwd, ref esi, out epi))
         return 6;
       try
       {

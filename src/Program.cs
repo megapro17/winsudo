@@ -57,8 +57,7 @@ internal static class Program
     Console.WriteLine("  -k, --notoken           do not create all-access token");
     Console.WriteLine("  -p, --nopriv            do not enable all privileges");
     Console.WriteLine("  -e, --exec              run command non-interactively, inherit stdio, return exit code");
-    Console.WriteLine("      --ps, --powershell  force classic PowerShell window instead of Windows Terminal");
-    Console.WriteLine("      --cmd               force cmd.exe window");
+    Console.WriteLine("      --shell MODE        interactive shell: auto|wt|powershell|cmd (auto default)");
     Console.WriteLine("  -h, --help              this help");
     Console.WriteLine("Default: SYSTEM user with all documented privileges and well-known groups.");
   }
@@ -72,6 +71,17 @@ internal static class Program
 #endif
   }
 
+  private static string NormalizeShell(string s)
+  {
+    if (string.IsNullOrEmpty(s)) return null;
+    s = s.Trim().ToLowerInvariant();
+    if (s == "auto") return "";
+    if (s == "ps" || s == "pwsh" || s == "powershell") return "powershell";
+    if (s == "windowsterminal") return "wt";
+    if (s == "wt" || s == "cmd") return s;
+    return null;
+  }
+
   private static int Main(string[] args)
   {
     int access = Elevator.AccessSystem;
@@ -80,6 +90,8 @@ internal static class Program
     bool elevatedFlag = false;
     bool help = false;
     bool execMode = false;
+    bool sawAdmin = false;
+    bool sawTI = false;
     string shellPref = "";
     List<string> cmdParts = new List<string>();
     for (int i = 0; i < args.Length; i++)
@@ -89,10 +101,22 @@ internal static class Program
       if (l == "--elevated") { elevatedFlag = true; continue; }
       if (l == "-h" || l == "--help") { help = true; continue; }
       if (l == "-e" || l == "--exec") { execMode = true; continue; }
-      if (l == "--ps" || l == "--powershell") { shellPref = "powershell"; continue; }
-      if (l == "--cmd") { shellPref = "cmd"; continue; }
-      if (l == "-a" || l == "--admin") { access = Elevator.AccessAdmin; continue; }
-      if (l == "-t" || l == "--trustedinstaller") { access = Elevator.AccessTrustedInstaller; continue; }
+      if (l == "--shell" || l.StartsWith("--shell=", StringComparison.Ordinal))
+      {
+        string val;
+        if (l == "--shell")
+        {
+          if (i + 1 >= args.Length) { Console.Error.WriteLine("winsudo: --shell requires a value"); return 2; }
+          val = args[++i];
+        }
+        else val = a.Substring(8);
+        string norm = NormalizeShell(val);
+        if (norm == null) { Console.Error.WriteLine("winsudo: invalid --shell value '" + val + "'"); return 2; }
+        shellPref = norm;
+        continue;
+      }
+      if (l == "-a" || l == "--admin") { access = Elevator.AccessAdmin; sawAdmin = true; continue; }
+      if (l == "-t" || l == "--trustedinstaller") { access = Elevator.AccessTrustedInstaller; sawTI = true; continue; }
       if (l == "-k" || l == "--notoken") { useAllToken = false; continue; }
       if (l == "-p" || l == "--nopriv") { enableAllPrivs = false; continue; }
       if (l == "--")
@@ -111,6 +135,17 @@ internal static class Program
     {
       PrintHelp();
       return 0;
+    }
+    if (sawAdmin && sawTI)
+    {
+      Console.Error.WriteLine("winsudo: -a/--admin and -t/--trustedinstaller are mutually exclusive");
+      return 2;
+    }
+    if (execMode)
+    {
+      string eff = shellPref;
+      if (eff.Length == 0) eff = NormalizeShell(Environment.GetEnvironmentVariable("WINSUDO_SHELL"));
+      if (eff == "wt") { Console.Error.WriteLine("winsudo: --shell wt cannot be used with --exec"); return 2; }
     }
     string command = "";
     if (cmdParts.Count == 1) command = cmdParts[0];

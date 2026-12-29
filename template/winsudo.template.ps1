@@ -34,6 +34,9 @@ function Invoke-WinSudo {
   $enableAllPrivs = $true
   $execMode = $false
   $shellPref = ''
+  $sawAdmin = $false
+  $sawTI = $false
+  $script:__wsUsageError = $false
   $cmdParts = New-Object System.Collections.ArrayList
   $help = $false
   $i = 0
@@ -41,20 +44,32 @@ function Invoke-WinSudo {
     $a = [string]$rawArgs[$i]
     $l = $a.ToLowerInvariant()
     if ($l -eq '-h' -or $l -eq '--help') { $help = $true; $i++ }
-    elseif ($l -eq '-a' -or $l -eq '--admin') { $access = 0; $i++ }
-    elseif ($l -eq '-t' -or $l -eq '--trustedinstaller') { $access = 2; $i++ }
+    elseif ($l -eq '-a' -or $l -eq '--admin') { $access = 0; $sawAdmin = $true; $i++ }
+    elseif ($l -eq '-t' -or $l -eq '--trustedinstaller') { $access = 2; $sawTI = $true; $i++ }
     elseif ($l -eq '-k' -or $l -eq '--notoken') { $useAllToken = $false; $i++ }
     elseif ($l -eq '-p' -or $l -eq '--nopriv') { $enableAllPrivs = $false; $i++ }
     elseif ($l -eq '-e' -or $l -eq '--exec') { $execMode = $true; $i++ }
-    elseif ($l -eq '--ps' -or $l -eq '--powershell') { $shellPref = 'powershell'; $i++ }
-    elseif ($l -eq '--cmd') { $shellPref = 'cmd'; $i++ }
+    elseif ($l -eq '--shell' -or $l.StartsWith('--shell=')) {
+      $val = ''
+      if ($l -eq '--shell') {
+        if ($i + 1 -ge $rawArgs.Count) { Write-Error "winsudo: --shell requires a value"; $script:__wsUsageError = $true; return 2 }
+        $val = [string]$rawArgs[$i + 1]; $i += 2
+      } else { $val = $a.Substring(8); $i++ }
+      $v = $val.Trim().ToLowerInvariant()
+      if ($v -eq 'ps' -or $v -eq 'pwsh') { $v = 'powershell' }
+      elseif ($v -eq 'windowsterminal') { $v = 'wt' }
+      if ($v -eq 'auto' -or $v -eq '') { $shellPref = '' }
+      elseif ($v -eq 'wt' -or $v -eq 'powershell' -or $v -eq 'cmd') { $shellPref = $v }
+      else { Write-Error "winsudo: invalid --shell value '$val'"; $script:__wsUsageError = $true; return 2 }
+    }
     elseif ($l -eq '--') {
       $i++
       while ($i -lt $rawArgs.Count) { [void]$cmdParts.Add([string]$rawArgs[$i]); $i++ }
     } else {
       if ($a.StartsWith('-')) {
-        Write-Host "winsudo: unknown option '$a' (use -h)"
-        return 0
+        Write-Error "winsudo: unknown option '$a' (use -h)"
+        $script:__wsUsageError = $true
+        return 2
       }
       [void]$cmdParts.Add($a)
       $i++
@@ -69,12 +84,29 @@ Usage: winsudo.ps1 [options] [command]
   -k, --notoken           do not create all-access token (plain SYSTEM token)
   -p, --nopriv            do not enable all privileges on result token
   -e, --exec              run command non-interactively, inherit stdio, return exit code
-      --ps, --powershell  force classic PowerShell window instead of Windows Terminal
-      --cmd               force cmd.exe window
+      --shell MODE        interactive shell: auto|wt|powershell|cmd (auto default)
   -h, --help              this help
 Default: SYSTEM user with all documented privileges and well-known groups.
 "@
     return 0
+  }
+  if ($sawAdmin -and $sawTI) {
+    Write-Error 'winsudo: -a/--admin and -t/--trustedinstaller are mutually exclusive'
+    $script:__wsUsageError = $true
+    return 2
+  }
+  if ($execMode) {
+    $eff = $shellPref
+    if ([string]::IsNullOrEmpty($eff)) {
+      $eff = $env:WINSUDO_SHELL
+      if (-not [string]::IsNullOrEmpty($eff)) {
+        $eff = $eff.Trim().ToLowerInvariant()
+        if ($eff -eq 'ps' -or $eff -eq 'pwsh') { $eff = 'powershell' }
+        elseif ($eff -eq 'windowsterminal') { $eff = 'wt' }
+        elseif ($eff -eq 'auto' -or $eff -eq '') { $eff = '' }
+      }
+    }
+    if ($eff -eq 'wt') { Write-Error 'winsudo: --shell wt cannot be used with --exec'; $script:__wsUsageError = $true; return 2 }
   }
   $command = ''
   if ($cmdParts.Count -eq 1) {
@@ -150,6 +182,6 @@ if ($__wsExec) {
   $global:LASTEXITCODE = $__wsRc
   if ([Environment]::CommandLine -match '(?i)\s-file\s') { exit $__wsRc }
 } elseif ($__wsRc -ne 0) {
-  Write-Error ("winsudo: failed (stage {0})" -f $__wsRc)
+  if (-not $script:__wsUsageError) { Write-Error ("winsudo: failed (stage {0})" -f $__wsRc) }
 }
 Remove-Variable __wsArgs, __wsRc, __wsExec -ErrorAction SilentlyContinue
