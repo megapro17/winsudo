@@ -120,13 +120,14 @@ internal static class ProcessLauncher
     string forced = Environment.GetEnvironmentVariable("WINSUDO_SHELL");
     if (!string.IsNullOrEmpty(forced)) forced = forced.Trim().ToLowerInvariant();
     bool auto = string.IsNullOrEmpty(forced);
-    bool wantWt = auto || forced == "wt" || forced == "windowsterminal";
+    bool wantWt = forced == "wt" || forced == "windowsterminal";
     bool wantPs = auto || forced == "powershell" || forced == "ps" || forced == "pwsh";
     bool wantCmd = auto || forced == "cmd";
     string wt = FindWt();
     string ps = FindPowerShell();
     string cmd = FindCmd();
-    // Interactive no-command mode prefers Windows Terminal, then PowerShell, then cmd.
+    // Interactive default: PowerShell, then cmd (reliable token assignment).
+    // Windows Terminal is a packaged-app launcher; use WINSUDO_SHELL=wt explicitly.
     if (wantWt && !string.IsNullOrEmpty(wt))
     {
       Cand c = new Cand(); c.Path = wt; c.Kind = 0; list.Add(c);

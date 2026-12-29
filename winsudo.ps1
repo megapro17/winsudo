@@ -373,7 +373,7 @@ return list;
 string forced = Environment.GetEnvironmentVariable("WINSUDO_SHELL");
 if (!string.IsNullOrEmpty(forced)) forced = forced.Trim().ToLowerInvariant();
 bool auto = string.IsNullOrEmpty(forced);
-bool wantWt = auto || forced == "wt" || forced == "windowsterminal";
+bool wantWt = forced == "wt" || forced == "windowsterminal";
 bool wantPs = auto || forced == "powershell" || forced == "ps" || forced == "pwsh";
 bool wantCmd = auto || forced == "cmd";
 string wt = FindWt();
