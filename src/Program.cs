@@ -58,6 +58,7 @@ internal static class Program
     Console.WriteLine("  -p, --nopriv            do not enable all privileges");
     Console.WriteLine("  -e, --exec              run command non-interactively, inherit stdio, return exit code");
     Console.WriteLine("      --ps, --powershell  force classic PowerShell window instead of Windows Terminal");
+    Console.WriteLine("      --cmd               force cmd.exe window");
     Console.WriteLine("  -h, --help              this help");
     Console.WriteLine("Default: SYSTEM user with all documented privileges and well-known groups.");
   }
@@ -89,6 +90,7 @@ internal static class Program
       if (l == "-h" || l == "--help") { help = true; continue; }
       if (l == "-e" || l == "--exec") { execMode = true; continue; }
       if (l == "--ps" || l == "--powershell") { shellPref = "powershell"; continue; }
+      if (l == "--cmd") { shellPref = "cmd"; continue; }
       if (l == "-a" || l == "--admin") { access = Elevator.AccessAdmin; continue; }
       if (l == "-t" || l == "--trustedinstaller") { access = Elevator.AccessTrustedInstaller; continue; }
       if (l == "-k" || l == "--notoken") { useAllToken = false; continue; }

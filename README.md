@@ -26,6 +26,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.gith
 | `-p`, `--nopriv` | не включать все привилегии |
 | `-e`, `--exec` | неинтерактивно: `cmd.exe /d /s /c`, наследует stdio, возвращает exit code |
 | `--ps`, `--powershell` | принудительно классическое окно Windows PowerShell |
+| `--cmd` | принудительно окно `cmd.exe` |
 | `-h`, `--help` | справка |
 
 Интерактивно по умолчанию: **auto** — Windows Terminal (`wt.exe`), если найден, иначе
@@ -36,6 +37,7 @@ Windows PowerShell, иначе `cmd.exe`. С командой или `-e` исп
 ```powershell
 .\winsudo.ps1                    # auto: WT -> PowerShell -> cmd
 .\winsudo.ps1 --ps               # классическое окно Windows PowerShell
+.\winsudo.ps1 --cmd              # окно cmd.exe
 .\winsudo.ps1 -t                 # TrustedInstaller
 winsudo.exe -e "whoami /all"     # неинтерактивно, вывод и exit code
 winsudo.exe -e -a "whoami /user"

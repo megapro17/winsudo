@@ -47,6 +47,7 @@ function Invoke-WinSudo {
     elseif ($l -eq '-p' -or $l -eq '--nopriv') { $enableAllPrivs = $false; $i++ }
     elseif ($l -eq '-e' -or $l -eq '--exec') { $execMode = $true; $i++ }
     elseif ($l -eq '--ps' -or $l -eq '--powershell') { $shellPref = 'powershell'; $i++ }
+    elseif ($l -eq '--cmd') { $shellPref = 'cmd'; $i++ }
     elseif ($l -eq '--') {
       $i++
       while ($i -lt $rawArgs.Count) { [void]$cmdParts.Add([string]$rawArgs[$i]); $i++ }
@@ -69,6 +70,7 @@ Usage: winsudo.ps1 [options] [command]
   -p, --nopriv            do not enable all privileges on result token
   -e, --exec              run command non-interactively, inherit stdio, return exit code
       --ps, --powershell  force classic PowerShell window instead of Windows Terminal
+      --cmd               force cmd.exe window
   -h, --help              this help
 Default: SYSTEM user with all documented privileges and well-known groups.
 "@
