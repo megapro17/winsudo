@@ -3,6 +3,24 @@
 Порт идеи [anzz1/winsudo](https://github.com/anzz1/winsudo): запуск `cmd.exe` с токеном
 SYSTEM / TrustedInstaller / «all-access» (все документированные привилегии и well-known группы).
 
+## Быстрый запуск
+
+В PowerShell (скачает и выполнит скрипт; при необходимости покажет UAC):
+
+```powershell
+irm https://raw.githubusercontent.com/megapro17/winsudo/master/winsudo.ps1 | iex
+```
+
+Через `Win+R` (Win+R не знает `irm`, поэтому запускаем PowerShell явно):
+
+```text
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/megapro17/winsudo/master/winsudo.ps1 | iex"
+```
+
+После UAC откроется новая консоль с токеном SYSTEM/all-access: Windows Terminal (`wt.exe`),
+если найден, иначе Windows PowerShell, иначе `cmd.exe`. Для гарантированного токена без
+передачи в уже запущенный Windows Terminal можно задать `WINSUDO_SHELL=powershell` или `cmd`.
+
 ## Что в проекте
 
 - `src/Core/*.cs` — общее ядро: P/Invoke (`Native.cs`), работа с токенами и `ZwCreateToken`
