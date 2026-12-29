@@ -61,6 +61,13 @@ $env:WINSUDO_SHELL='cmd'
 В PowerShell именно `$env:WINSUDO_SHELL='wt'`; `set WINSUDO_SHELL=wt` — это cmd-синтаксис и
 переменную среды не задаёт.
 
+## Как работает Windows Terminal
+
+`wt.exe` — packaged-app launcher, поэтому синтетический SYSTEM-токен ему самому не назначается.
+WT запускается от пользователя с временным bootstrap `%TEMP%\winsudo-wt-*.ps1` (удаляет себя
+сам), а bootstrap запускает SYSTEM-shell внутри вкладки WT через тот же ConPTY. Для
+`--shell powershell|pwsh|cmd` окно создаётся напрямую.
+
 ## Для LLM и автоматизации
 
 Агентам проще один раз скачать `winsudo.exe` (net48) и вызывать без PowerShell/Add-Type:
@@ -72,7 +79,8 @@ winsudo.exe -e -t "sc query TrustedInstaller"
 
 Или из PowerShell: `powershell -NoProfile -ExecutionPolicy Bypass -File winsudo.ps1 -e "..."`.
 Для `-e` лучше уже админская консоль (иначе UAC-хелпер скрыт и stdout может не попасть в
-исходную консоль). Коды ошибок самого winsudo: `1..7`, `21..24`.
+исходную консоль). Коды ошибок самого winsudo: `1..7`, `21..24`; ошибки аргументов — `2`;
+внутренняя ошибка winsudo в `-e` — `125`.
 
 ## Сборка
 
