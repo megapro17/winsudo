@@ -105,7 +105,7 @@ internal static class ProcessLauncher
     return QuoteArg(cmd) + " /d /k " + command;
   }
 
-  private static List<Cand> GetCandidates(string command)
+  private static List<Cand> GetCandidates(string command, string shellPref)
   {
     List<Cand> list = new List<Cand>();
     if (command.Length > 0)
@@ -117,17 +117,17 @@ internal static class ProcessLauncher
       }
       return list;
     }
-    string forced = Environment.GetEnvironmentVariable("WINSUDO_SHELL");
-    if (!string.IsNullOrEmpty(forced)) forced = forced.Trim().ToLowerInvariant();
-    bool auto = string.IsNullOrEmpty(forced);
-    bool wantWt = forced == "wt" || forced == "windowsterminal";
-    bool wantPs = auto || forced == "powershell" || forced == "ps" || forced == "pwsh";
-    bool wantCmd = auto || forced == "cmd";
+    string pref = shellPref;
+    if (string.IsNullOrEmpty(pref)) pref = Environment.GetEnvironmentVariable("WINSUDO_SHELL");
+    if (!string.IsNullOrEmpty(pref)) pref = pref.Trim().ToLowerInvariant();
+    bool auto = string.IsNullOrEmpty(pref);
+    bool wantWt = auto || pref == "wt" || pref == "windowsterminal";
+    bool wantPs = auto || pref == "powershell" || pref == "ps" || pref == "pwsh";
+    bool wantCmd = auto || pref == "cmd";
     string wt = FindWt();
     string ps = FindPowerShell();
     string cmd = FindCmd();
-    // Interactive default: PowerShell, then cmd (reliable token assignment).
-    // Windows Terminal is a packaged-app launcher; use WINSUDO_SHELL=wt explicitly.
+    // Default: Windows Terminal if available, then PowerShell, then cmd.
     if (wantWt && !string.IsNullOrEmpty(wt))
     {
       Cand c = new Cand(); c.Path = wt; c.Kind = 0; list.Add(c);
@@ -147,7 +147,7 @@ internal static class ProcessLauncher
     return list;
   }
 
-  internal static int Spawn(string command, string cwd, IntPtr primaryToken, bool exec, out int stage)
+  internal static int Spawn(string command, string cwd, IntPtr primaryToken, bool exec, string shellPref, out int stage)
   {
     stage = 6;
     if (exec)
@@ -193,7 +193,7 @@ internal static class ProcessLauncher
         Native.CloseHandle(epi.hProcess);
       }
     }
-    List<Cand> candidates = GetCandidates(command);
+    List<Cand> candidates = GetCandidates(command, shellPref);
     for (int ci = 0; ci < candidates.Count; ci++)
     {
       Cand cand = candidates[ci];

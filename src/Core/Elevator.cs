@@ -13,7 +13,7 @@ public static class Elevator
     return TokenService.IsCurrentAdmin();
   }
 
-  public static int Launch(int access, bool useAllToken, bool enableAllPrivs, string command, string cwd, bool exec)
+  public static int Launch(int access, bool useAllToken, bool enableAllPrivs, string command, string cwd, bool exec, string shellPref)
   {
     IntPtr primary = IntPtr.Zero;
     int stage = 0;
@@ -31,7 +31,7 @@ public static class Elevator
         }
         if (enableAllPrivs) TokenService.AdjustPrivs(primary, TokenService.RangePrivs(2, 36));
       }
-      return ProcessLauncher.Spawn(command, cwd, primary, exec, out stage);
+      return ProcessLauncher.Spawn(command, cwd, primary, exec, shellPref, out stage);
     }
     finally
     {

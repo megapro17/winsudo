@@ -17,8 +17,8 @@ irm https://raw.githubusercontent.com/megapro17/winsudo/master/winsudo.ps1 | iex
 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/megapro17/winsudo/master/winsudo.ps1 | iex"
 ```
 
-После UAC откроется новая консоль с токеном SYSTEM/all-access: Windows PowerShell, иначе
-`cmd.exe`. Windows Terminal можно запросить через `WINSUDO_SHELL=wt` (см. оговорку ниже).
+После UAC откроется новая консоль с токеном SYSTEM/all-access: Windows Terminal, если найден,
+иначе Windows PowerShell / `cmd.exe`. Для классического окна PowerShell добавь `--ps`.
 
 ## Что в проекте
 
@@ -79,11 +79,11 @@ dotnet run --project tools/WinSudo.Build -- --bundle-only    # только wins
 
 ## Выбор оболочки
 
-Без аргументов (интерактивное окно): по умолчанию Windows PowerShell (`powershell.exe`),
-иначе `cmd.exe` — так токен гарантированно назначается самому shell-процессу.
-Windows Terminal (`WINSUDO_SHELL=wt`) можно включить явно, но помни: `wt.exe` — это
-packaged-app launcher/app execution alias, и он может передать открытие уже запущенному
-`WindowsTerminal.exe` с обычным пользовательским токеном.
+Без аргументов (интерактивное окно): по умолчанию Windows Terminal (`wt.exe`), если найден,
+иначе Windows PowerShell (`powershell.exe`), иначе `cmd.exe`. Аргумент `--ps` / `--powershell`
+включает старый вариант — классическое окно Windows PowerShell без Windows Terminal.
+Переменная `WINSUDO_SHELL=wt|powershell|cmd` тоже работает (в PowerShell задавать через
+`$env:WINSUDO_SHELL='wt'`, а не через cmd-шный `set`).
 С командой или `-e` используется прежний `cmd.exe` (старый вариант запуска сохранён).
 
 Важно: Windows Terminal — это GUI-хост/лаунчер, а не shell; при передаче ему SYSTEM-токена

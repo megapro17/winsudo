@@ -33,6 +33,7 @@ function Invoke-WinSudo {
   $useAllToken = $true
   $enableAllPrivs = $true
   $execMode = $false
+  $shellPref = ''
   $cmdParts = New-Object System.Collections.ArrayList
   $help = $false
   $i = 0
@@ -45,6 +46,7 @@ function Invoke-WinSudo {
     elseif ($l -eq '-k' -or $l -eq '--notoken') { $useAllToken = $false; $i++ }
     elseif ($l -eq '-p' -or $l -eq '--nopriv') { $enableAllPrivs = $false; $i++ }
     elseif ($l -eq '-e' -or $l -eq '--exec') { $execMode = $true; $i++ }
+    elseif ($l -eq '--ps' -or $l -eq '--powershell') { $shellPref = 'powershell'; $i++ }
     elseif ($l -eq '--') {
       $i++
       while ($i -lt $rawArgs.Count) { [void]$cmdParts.Add([string]$rawArgs[$i]); $i++ }
@@ -66,6 +68,7 @@ Usage: winsudo.ps1 [options] [command]
   -k, --notoken           do not create all-access token (plain SYSTEM token)
   -p, --nopriv            do not enable all privileges on result token
   -e, --exec              run command non-interactively, inherit stdio, return exit code
+      --ps, --powershell  force classic PowerShell window instead of Windows Terminal
   -h, --help              this help
 Default: SYSTEM user with all documented privileges and well-known groups.
 "@
@@ -138,7 +141,7 @@ public static bool IsCurrentAdmin()
 {
 return TokenService.IsCurrentAdmin();
 }
-public static int Launch(int access, bool useAllToken, bool enableAllPrivs, string command, string cwd, bool exec)
+public static int Launch(int access, bool useAllToken, bool enableAllPrivs, string command, string cwd, bool exec, string shellPref)
 {
 IntPtr primary = IntPtr.Zero;
 int stage = 0;
@@ -156,7 +159,7 @@ return stage == 0 ? 20 : stage;
 }
 if (enableAllPrivs) TokenService.AdjustPrivs(primary, TokenService.RangePrivs(2, 36));
 }
-return ProcessLauncher.Spawn(command, cwd, primary, exec, out stage);
+return ProcessLauncher.Spawn(command, cwd, primary, exec, shellPref, out stage);
 }
 finally
 {
@@ -358,7 +361,7 @@ private static string BuildCmdLine(string cmd, string command)
 if (command.Length == 0) return QuoteArg(cmd) + " /d /k";
 return QuoteArg(cmd) + " /d /k " + command;
 }
-private static List<Cand> GetCandidates(string command)
+private static List<Cand> GetCandidates(string command, string shellPref)
 {
 List<Cand> list = new List<Cand>();
 if (command.Length > 0)
@@ -370,12 +373,13 @@ Cand lc = new Cand(); lc.Path = legacy; lc.Kind = 2; list.Add(lc);
 }
 return list;
 }
-string forced = Environment.GetEnvironmentVariable("WINSUDO_SHELL");
-if (!string.IsNullOrEmpty(forced)) forced = forced.Trim().ToLowerInvariant();
-bool auto = string.IsNullOrEmpty(forced);
-bool wantWt = forced == "wt" || forced == "windowsterminal";
-bool wantPs = auto || forced == "powershell" || forced == "ps" || forced == "pwsh";
-bool wantCmd = auto || forced == "cmd";
+string pref = shellPref;
+if (string.IsNullOrEmpty(pref)) pref = Environment.GetEnvironmentVariable("WINSUDO_SHELL");
+if (!string.IsNullOrEmpty(pref)) pref = pref.Trim().ToLowerInvariant();
+bool auto = string.IsNullOrEmpty(pref);
+bool wantWt = auto || pref == "wt" || pref == "windowsterminal";
+bool wantPs = auto || pref == "powershell" || pref == "ps" || pref == "pwsh";
+bool wantCmd = auto || pref == "cmd";
 string wt = FindWt();
 string ps = FindPowerShell();
 string cmd = FindCmd();
@@ -397,7 +401,7 @@ Cand c = new Cand(); c.Path = cmd; c.Kind = 2; list.Add(c);
 }
 return list;
 }
-internal static int Spawn(string command, string cwd, IntPtr primaryToken, bool exec, out int stage)
+internal static int Spawn(string command, string cwd, IntPtr primaryToken, bool exec, string shellPref, out int stage)
 {
 stage = 6;
 if (exec)
@@ -443,7 +447,7 @@ Native.CloseHandle(epi.hThread);
 Native.CloseHandle(epi.hProcess);
 }
 }
-List<Cand> candidates = GetCandidates(command);
+List<Cand> candidates = GetCandidates(command, shellPref);
 for (int ci = 0; ci < candidates.Count; ci++)
 {
 Cand cand = candidates[ci];
@@ -936,7 +940,7 @@ for (int i = 0; i < alloc.Count; i++) Native.LocalFree(alloc[i]);
 
   $cwd = (Get-Location).ProviderPath
   if ([string]::IsNullOrEmpty($cwd)) { $cwd = [Environment]::CurrentDirectory }
-  $rc = [WinSudo.Elevator]::Launch($access, $useAllToken, $enableAllPrivs, $command, $cwd, $execMode)
+  $rc = [WinSudo.Elevator]::Launch($access, $useAllToken, $enableAllPrivs, $command, $cwd, $execMode, $shellPref)
   return $rc
 }
 

@@ -33,6 +33,7 @@ function Invoke-WinSudo {
   $useAllToken = $true
   $enableAllPrivs = $true
   $execMode = $false
+  $shellPref = ''
   $cmdParts = New-Object System.Collections.ArrayList
   $help = $false
   $i = 0
@@ -45,6 +46,7 @@ function Invoke-WinSudo {
     elseif ($l -eq '-k' -or $l -eq '--notoken') { $useAllToken = $false; $i++ }
     elseif ($l -eq '-p' -or $l -eq '--nopriv') { $enableAllPrivs = $false; $i++ }
     elseif ($l -eq '-e' -or $l -eq '--exec') { $execMode = $true; $i++ }
+    elseif ($l -eq '--ps' -or $l -eq '--powershell') { $shellPref = 'powershell'; $i++ }
     elseif ($l -eq '--') {
       $i++
       while ($i -lt $rawArgs.Count) { [void]$cmdParts.Add([string]$rawArgs[$i]); $i++ }
@@ -66,6 +68,7 @@ Usage: winsudo.ps1 [options] [command]
   -k, --notoken           do not create all-access token (plain SYSTEM token)
   -p, --nopriv            do not enable all privileges on result token
   -e, --exec              run command non-interactively, inherit stdio, return exit code
+      --ps, --powershell  force classic PowerShell window instead of Windows Terminal
   -h, --help              this help
 Default: SYSTEM user with all documented privileges and well-known groups.
 "@
@@ -132,7 +135,7 @@ Default: SYSTEM user with all documented privileges and well-known groups.
 
   $cwd = (Get-Location).ProviderPath
   if ([string]::IsNullOrEmpty($cwd)) { $cwd = [Environment]::CurrentDirectory }
-  $rc = [WinSudo.Elevator]::Launch($access, $useAllToken, $enableAllPrivs, $command, $cwd, $execMode)
+  $rc = [WinSudo.Elevator]::Launch($access, $useAllToken, $enableAllPrivs, $command, $cwd, $execMode, $shellPref)
   return $rc
 }
 
