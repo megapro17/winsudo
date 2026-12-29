@@ -1,0 +1,254 @@
+namespace WinSudo
+{
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+
+internal static class ProcessLauncher
+{
+  private sealed class Cand
+  {
+    public string Path;
+    public int Kind; // 0 = wt, 1 = powershell, 2 = cmd
+  }
+
+  private static string FindOnPath(string exe)
+  {
+    string path = Environment.GetEnvironmentVariable("PATH");
+    if (string.IsNullOrEmpty(path)) return null;
+    string[] dirs = path.Split(';');
+    for (int i = 0; i < dirs.Length; i++)
+    {
+      string d = dirs[i].Trim().Trim('"');
+      if (d.Length == 0) continue;
+      try
+      {
+        string p = Path.Combine(d, exe);
+        if (File.Exists(p)) return p;
+      }
+      catch { }
+    }
+    return null;
+  }
+
+  private static string SystemRoot()
+  {
+    string root = Environment.GetEnvironmentVariable("SystemRoot");
+    if (string.IsNullOrEmpty(root)) root = "C:\\Windows";
+    return root;
+  }
+
+  private static string FindWt()
+  {
+    string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+    if (!string.IsNullOrEmpty(local))
+    {
+      string p = Path.Combine(local, "Microsoft", "WindowsApps", "wt.exe");
+      if (File.Exists(p)) return p;
+    }
+    return FindOnPath("wt.exe");
+  }
+
+  private static string FindPowerShell()
+  {
+    string p = Path.Combine(SystemRoot(), "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    if (File.Exists(p)) return p;
+    return FindOnPath("powershell.exe");
+  }
+
+  private static string FindCmd()
+  {
+    string c = Environment.GetEnvironmentVariable("ComSpec");
+    if (!string.IsNullOrEmpty(c) && File.Exists(c)) return c;
+    return Path.Combine(SystemRoot(), "System32", "cmd.exe");
+  }
+
+  private static string QuoteArg(string a)
+  {
+    if (a.Length == 0) return "\"\"";
+    if (a.IndexOfAny(new char[] { ' ', '\t', '"', '\n', '\v' }) < 0) return a;
+    StringBuilder sb = new StringBuilder();
+    sb.Append('"');
+    int bs = 0;
+    for (int i = 0; i < a.Length; i++)
+    {
+      char c = a[i];
+      if (c == '\\') bs++;
+      else if (c == '"')
+      {
+        sb.Append('\\', bs * 2 + 1);
+        sb.Append('"');
+        bs = 0;
+      }
+      else
+      {
+        if (bs > 0) { sb.Append('\\', bs); bs = 0; }
+        sb.Append(c);
+      }
+    }
+    sb.Append('\\', bs * 2);
+    sb.Append('"');
+    return sb.ToString();
+  }
+
+  private static string BuildPowerShellLine(string ps, string command)
+  {
+    if (command.Length == 0) return QuoteArg(ps) + " -NoLogo -NoProfile";
+    return QuoteArg(ps) + " -NoLogo -NoProfile -NoExit -Command " + QuoteArg(command);
+  }
+
+  private static string BuildCmdLine(string cmd, string command)
+  {
+    if (command.Length == 0) return QuoteArg(cmd) + " /d /k";
+    return QuoteArg(cmd) + " /d /k " + command;
+  }
+
+  private static List<Cand> GetCandidates(string command)
+  {
+    List<Cand> list = new List<Cand>();
+    if (command.Length > 0)
+    {
+      string legacy = FindCmd();
+      if (!string.IsNullOrEmpty(legacy))
+      {
+        Cand lc = new Cand(); lc.Path = legacy; lc.Kind = 2; list.Add(lc);
+      }
+      return list;
+    }
+    string forced = Environment.GetEnvironmentVariable("WINSUDO_SHELL");
+    if (!string.IsNullOrEmpty(forced)) forced = forced.Trim().ToLowerInvariant();
+    bool auto = string.IsNullOrEmpty(forced);
+    bool wantWt = auto || forced == "wt" || forced == "windowsterminal";
+    bool wantPs = auto || forced == "powershell" || forced == "ps" || forced == "pwsh";
+    bool wantCmd = auto || forced == "cmd";
+    string wt = FindWt();
+    string ps = FindPowerShell();
+    string cmd = FindCmd();
+    // Interactive no-command mode prefers Windows Terminal, then PowerShell, then cmd.
+    if (wantWt && !string.IsNullOrEmpty(wt))
+    {
+      Cand c = new Cand(); c.Path = wt; c.Kind = 0; list.Add(c);
+    }
+    if (wantPs && !string.IsNullOrEmpty(ps))
+    {
+      Cand c = new Cand(); c.Path = ps; c.Kind = 1; list.Add(c);
+    }
+    if (wantCmd && !string.IsNullOrEmpty(cmd))
+    {
+      Cand c = new Cand(); c.Path = cmd; c.Kind = 2; list.Add(c);
+    }
+    if (list.Count == 0 && !string.IsNullOrEmpty(cmd))
+    {
+      Cand c = new Cand(); c.Path = cmd; c.Kind = 2; list.Add(c);
+    }
+    return list;
+  }
+
+  internal static int Spawn(string command, string cwd, IntPtr primaryToken, bool exec, out int stage)
+  {
+    stage = 6;
+    if (exec)
+    {
+      string cmd = FindCmd();
+      if (string.IsNullOrEmpty(cmd) || command.Length == 0) return 6;
+      string line = QuoteArg(cmd) + " /d /s /c \"" + command + "\"";
+      StringBuilder ec = new StringBuilder(line);
+      STARTUPINFO esi = new STARTUPINFO();
+      esi.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+      esi.dwFlags = 1;
+      esi.wShowWindow = 0;
+      PROCESS_INFORMATION epi;
+      if (!Native.CreateProcessW(cmd, ec, IntPtr.Zero, IntPtr.Zero, true, 0x00000004, IntPtr.Zero, cwd, ref esi, out epi))
+        return 6;
+      try
+      {
+        if (primaryToken != IntPtr.Zero)
+        {
+          PROCESS_ACCESS_TOKEN pat = new PROCESS_ACCESS_TOKEN();
+          pat.Token = primaryToken;
+          pat.Thread = IntPtr.Zero;
+          int st = Native.NtSetInformationProcess(epi.hProcess, 9, ref pat, (uint)Marshal.SizeOf(typeof(PROCESS_ACCESS_TOKEN)));
+          if (st != 0)
+          {
+            Native.TerminateProcess(epi.hProcess, 0xFFFFFFFF);
+            return 7;
+          }
+        }
+        Native.ResumeThread(epi.hThread);
+        Native.WaitForSingleObject(epi.hProcess, 0xFFFFFFFF);
+        uint code;
+        if (!Native.GetExitCodeProcess(epi.hProcess, out code)) return 6;
+        stage = 0;
+        return (int)code;
+      }
+      finally
+      {
+        Native.CloseHandle(epi.hThread);
+        Native.CloseHandle(epi.hProcess);
+      }
+    }
+    List<Cand> candidates = GetCandidates(command);
+    for (int ci = 0; ci < candidates.Count; ci++)
+    {
+      Cand cand = candidates[ci];
+      string cmdline;
+      uint flags = 0x00000004; // CREATE_SUSPENDED
+      if (cand.Kind == 0)
+      {
+        cmdline = QuoteArg(cand.Path);
+      }
+      else if (cand.Kind == 1)
+      {
+        cmdline = BuildPowerShellLine(cand.Path, command);
+        flags |= 0x00000010; // CREATE_NEW_CONSOLE
+      }
+      else
+      {
+        cmdline = BuildCmdLine(cand.Path, command);
+        flags |= 0x00000010; // CREATE_NEW_CONSOLE
+      }
+      StringBuilder cmd = new StringBuilder(cmdline);
+      STARTUPINFO si = new STARTUPINFO();
+      si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+      si.dwFlags = 1;
+      si.wShowWindow = 1;
+      PROCESS_INFORMATION pi;
+      if (!Native.CreateProcessW(cand.Path, cmd, IntPtr.Zero, IntPtr.Zero, false, flags, IntPtr.Zero, cwd, ref si, out pi))
+      {
+        continue;
+      }
+      bool ok = true;
+      try
+      {
+        if (primaryToken != IntPtr.Zero)
+        {
+          PROCESS_ACCESS_TOKEN pat = new PROCESS_ACCESS_TOKEN();
+          pat.Token = primaryToken;
+          pat.Thread = IntPtr.Zero;
+          int st = Native.NtSetInformationProcess(pi.hProcess, 9, ref pat, (uint)Marshal.SizeOf(typeof(PROCESS_ACCESS_TOKEN)));
+          if (st != 0)
+          {
+            Native.TerminateProcess(pi.hProcess, 0xFFFFFFFF);
+            ok = false;
+          }
+        }
+        if (ok)
+        {
+          Native.ResumeThread(pi.hThread);
+          stage = 0;
+          return 0;
+        }
+      }
+      finally
+      {
+        Native.CloseHandle(pi.hThread);
+        Native.CloseHandle(pi.hProcess);
+      }
+    }
+    stage = 6;
+    return 6;
+  }
+}
+}
