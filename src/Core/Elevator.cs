@@ -35,7 +35,7 @@ public static class Elevator
     }
     finally
     {
-      Native.RevertToSelf();
+      TokenService.CleanupAssign();
       if (primary != IntPtr.Zero) Native.CloseHandle(primary);
     }
   }

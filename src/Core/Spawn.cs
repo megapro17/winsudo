@@ -169,7 +169,10 @@ internal static class ProcessLauncher
           PROCESS_ACCESS_TOKEN pat = new PROCESS_ACCESS_TOKEN();
           pat.Token = primaryToken;
           pat.Thread = IntPtr.Zero;
-          int st = Native.NtSetInformationProcess(epi.hProcess, 9, ref pat, (uint)Marshal.SizeOf(typeof(PROCESS_ACCESS_TOKEN)));
+          TokenService.BeginAssign();
+          int st;
+          try { st = Native.NtSetInformationProcess(epi.hProcess, 9, ref pat, (uint)Marshal.SizeOf(typeof(PROCESS_ACCESS_TOKEN))); }
+          finally { TokenService.EndAssign(); }
           if (st != 0)
           {
             Native.TerminateProcess(epi.hProcess, 0xFFFFFFFF);
@@ -227,11 +230,15 @@ internal static class ProcessLauncher
           PROCESS_ACCESS_TOKEN pat = new PROCESS_ACCESS_TOKEN();
           pat.Token = primaryToken;
           pat.Thread = IntPtr.Zero;
-          int st = Native.NtSetInformationProcess(pi.hProcess, 9, ref pat, (uint)Marshal.SizeOf(typeof(PROCESS_ACCESS_TOKEN)));
+          TokenService.BeginAssign();
+          int st;
+          try { st = Native.NtSetInformationProcess(pi.hProcess, 9, ref pat, (uint)Marshal.SizeOf(typeof(PROCESS_ACCESS_TOKEN))); }
+          finally { TokenService.EndAssign(); }
           if (st != 0)
           {
             Native.TerminateProcess(pi.hProcess, 0xFFFFFFFF);
             ok = false;
+            stage = 7;
           }
         }
         if (ok)

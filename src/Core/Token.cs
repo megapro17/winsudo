@@ -8,6 +8,28 @@ using System.Threading;
 
 internal static class TokenService
 {
+  private static IntPtr savedAssignToken = IntPtr.Zero;
+
+  internal static bool BeginAssign()
+  {
+    return savedAssignToken != IntPtr.Zero && Native.ImpersonateLoggedOnUser(savedAssignToken);
+  }
+
+  internal static void EndAssign()
+  {
+    Native.RevertToSelf();
+  }
+
+  internal static void CleanupAssign()
+  {
+    Native.RevertToSelf();
+    if (savedAssignToken != IntPtr.Zero)
+    {
+      Native.CloseHandle(savedAssignToken);
+      savedAssignToken = IntPtr.Zero;
+    }
+  }
+
   internal static IntPtr MakeSid(string s, List<IntPtr> alloc)
   {
     IntPtr p;
@@ -394,10 +416,13 @@ internal static class TokenService
       }
       if (chosen == IntPtr.Zero) { stage = 4; return false; }
       if (raw != IntPtr.Zero) { Native.CloseHandle(raw); raw = IntPtr.Zero; }
-      if (dup != IntPtr.Zero) { Native.CloseHandle(dup); dup = IntPtr.Zero; }
       if (!Native.DuplicateTokenEx(chosen, Native.MAXIMUM_ALLOWED, IntPtr.Zero, 2, 1, out primary)) { stage = 5; return false; }
       Native.CloseHandle(chosen);
       chosen = IntPtr.Zero;
+      savedAssignToken = dup;
+      dup = IntPtr.Zero;
+      Native.RevertToSelf();
+      impersonating = false;
       success = true;
       return true;
     }
