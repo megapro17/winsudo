@@ -526,8 +526,12 @@ else
 esi.dwFlags = 1;
 esi.wShowWindow = 0;
 }
+IntPtr deskPtr = IntPtr.Zero;
+string deskName = Environment.GetEnvironmentVariable("WINSUDO_DESKTOP");
+if (!string.IsNullOrEmpty(deskName)) { deskPtr = Marshal.StringToHGlobalUni(deskName); esi.lpDesktop = deskPtr; }
 PROCESS_INFORMATION epi;
 bool created = Native.CreateProcessW(app, ec, IntPtr.Zero, IntPtr.Zero, true, 0x00000004, IntPtr.Zero, cwd, ref esi, out epi);
+if (deskPtr != IntPtr.Zero) Marshal.FreeHGlobal(deskPtr);
 if (dupIn != IntPtr.Zero) Native.CloseHandle(dupIn);
 if (dupOut != IntPtr.Zero) Native.CloseHandle(dupOut);
 if (dupErr != IntPtr.Zero) Native.CloseHandle(dupErr);
@@ -589,8 +593,13 @@ STARTUPINFO si = new STARTUPINFO();
 si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
 si.dwFlags = 1;
 si.wShowWindow = 1;
+IntPtr deskPtr = IntPtr.Zero;
+string deskName = Environment.GetEnvironmentVariable("WINSUDO_DESKTOP");
+if (!string.IsNullOrEmpty(deskName)) { deskPtr = Marshal.StringToHGlobalUni(deskName); si.lpDesktop = deskPtr; }
 PROCESS_INFORMATION pi;
-if (!Native.CreateProcessW(cand.Path, cmd, IntPtr.Zero, IntPtr.Zero, false, flags, IntPtr.Zero, cwd, ref si, out pi))
+bool cok = Native.CreateProcessW(cand.Path, cmd, IntPtr.Zero, IntPtr.Zero, false, flags, IntPtr.Zero, cwd, ref si, out pi);
+if (deskPtr != IntPtr.Zero) Marshal.FreeHGlobal(deskPtr);
+if (!cok)
 {
 continue;
 }
