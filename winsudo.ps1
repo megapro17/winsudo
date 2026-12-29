@@ -161,6 +161,7 @@ Default: SYSTEM user with all documented privileges and well-known groups.
     }
   }
 
+  # Attach mode: bootstrap inside Windows Terminal spawns tokenized shell in same console.
   if (-not ('WinSudo.Elevator' -as [type])) {
     Add-Type -TypeDefinition @'
 namespace WinSudo
@@ -280,6 +281,8 @@ internal const uint TOKEN_ALL_ACCESS = 0xF01FF;
 [DllImport("kernel32.dll", SetLastError=true)] internal static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
 [DllImport("kernel32.dll", SetLastError=true)] internal static extern bool CloseHandle(IntPtr h);
 [DllImport("kernel32.dll", SetLastError=true)] internal static extern IntPtr GetCurrentProcess();
+[DllImport("kernel32.dll", SetLastError=true)] internal static extern IntPtr GetStdHandle(int n);
+[DllImport("kernel32.dll", SetLastError=true)] internal static extern bool DuplicateHandle(IntPtr hSourceProcess, IntPtr hSource, IntPtr hTargetProcess, out IntPtr hTarget, uint access, bool inherit, uint options);
 [DllImport("kernel32.dll", SetLastError=true, EntryPoint="CreateProcessW", CharSet=CharSet.Unicode, ExactSpelling=true)] internal static extern bool CreateProcessW(string app, StringBuilder cmdline, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string cwd, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
 [DllImport("kernel32.dll")] internal static extern uint ResumeThread(IntPtr h);
 [DllImport("kernel32.dll", SetLastError=true)] internal static extern bool TerminateProcess(IntPtr h, uint code);
@@ -478,13 +481,19 @@ stage = 6;
 if (exec)
 {
 stage = 0;
-if (command.Length == 0) { stage = 6; return 125; }
 string pref = NormalizeShell(shellPref);
 if (pref.Length == 0) pref = NormalizeShell(Environment.GetEnvironmentVariable("WINSUDO_SHELL"));
-if (pref == "wt") { stage = 8; return 125; }
+if (pref == "wt" && command.Length > 0) { stage = 8; return 125; }
 string app;
 string line;
-if (pref == "powershell" || pref == "pwsh")
+bool attach = (command.Length == 0);
+if (attach)
+{
+app = FindPowerShell();
+if (string.IsNullOrEmpty(app)) { stage = 6; return 125; }
+line = QuoteArg(app) + " -NoLogo -NoProfile -NoExit -Command \"Write-Host 'winsudo: SYSTEM all-access token'\"";
+}
+else if (pref == "powershell" || pref == "pwsh")
 {
 app = pref == "pwsh" ? FindPwsh() : FindPowerShell();
 if (string.IsNullOrEmpty(app)) { stage = 6; return 125; }
@@ -500,10 +509,29 @@ line = QuoteArg(app) + " /d /s /c \"" + command + "\"";
 StringBuilder ec = new StringBuilder(line);
 STARTUPINFO esi = new STARTUPINFO();
 esi.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+IntPtr dupIn = IntPtr.Zero, dupOut = IntPtr.Zero, dupErr = IntPtr.Zero;
+IntPtr me = Native.GetCurrentProcess();
+if (attach)
+{
+Native.DuplicateHandle(me, Native.GetStdHandle(-10), me, out dupIn, 0, true, 2);
+Native.DuplicateHandle(me, Native.GetStdHandle(-11), me, out dupOut, 0, true, 2);
+Native.DuplicateHandle(me, Native.GetStdHandle(-12), me, out dupErr, 0, true, 2);
+esi.dwFlags = 0x100;
+esi.hStdInput = dupIn;
+esi.hStdOutput = dupOut;
+esi.hStdError = dupErr;
+}
+else
+{
 esi.dwFlags = 1;
 esi.wShowWindow = 0;
+}
 PROCESS_INFORMATION epi;
-if (!Native.CreateProcessW(app, ec, IntPtr.Zero, IntPtr.Zero, true, 0x00000004, IntPtr.Zero, cwd, ref esi, out epi))
+bool created = Native.CreateProcessW(app, ec, IntPtr.Zero, IntPtr.Zero, true, 0x00000004, IntPtr.Zero, cwd, ref esi, out epi);
+if (dupIn != IntPtr.Zero) Native.CloseHandle(dupIn);
+if (dupOut != IntPtr.Zero) Native.CloseHandle(dupOut);
+if (dupErr != IntPtr.Zero) Native.CloseHandle(dupErr);
+if (!created)
 {
 stage = 6; return 125;
 }
@@ -1026,6 +1054,48 @@ for (int i = 0; i < alloc.Count; i++) Native.LocalFree(alloc[i]);
 }
 '@
   }
+
+  if ($env:WINSUDO_ATTACH -eq '1') {
+    $cwd = (Get-Location).ProviderPath
+    if ([string]::IsNullOrEmpty($cwd)) { $cwd = [Environment]::CurrentDirectory }
+    return [WinSudo.Elevator]::Launch($access, $useAllToken, $enableAllPrivs, '', $cwd, $true, 'powershell')
+  }
+
+  # Default interactive (no command, no -e): launch Windows Terminal normally (current user),
+  # with a temp bootstrap that spawns the tokenized shell inside the WT tab.
+  if (-not $execMode -and $cmdParts.Count -eq 0) {
+    $wantWt = $false
+    if ([string]::IsNullOrEmpty($shellPref)) {
+      $ev = $env:WINSUDO_SHELL
+      if ([string]::IsNullOrEmpty($ev) -or $ev.Trim().ToLowerInvariant() -eq 'auto' -or $ev.Trim().ToLowerInvariant() -eq 'wt' -or $ev.Trim().ToLowerInvariant() -eq 'windowsterminal') { $wantWt = $true }
+    } elseif ($shellPref -eq 'wt') { $wantWt = $true }
+    if ($wantWt) {
+      $wtPath = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\wt.exe'
+      if (-not (Test-Path -LiteralPath $wtPath)) {
+        $wc = Get-Command 'wt.exe' -ErrorAction SilentlyContinue
+        if ($wc) { $wtPath = $wc.Source } else { $wtPath = '' }
+      }
+      if (-not [string]::IsNullOrEmpty($wtPath) -and (Test-Path -LiteralPath $wtPath)) {
+        $body = (Get-Item function:Invoke-WinSudo).ScriptBlock.ToString()
+        $boot = 'Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue' + "`n" +
+          'function global:Invoke-WinSudo {' + "`n" + $body + "`n}`n" +
+          "`$env:WINSUDO_ATTACH='1'`n" +
+          '$r=Invoke-WinSudo @args' + "`n" + 'if($r -ne 0){exit $r}' + "`n"
+        $tmp = Join-Path ([IO.Path]::GetTempPath()) ('winsudo-wt-' + [Guid]::NewGuid().ToString('N') + '.ps1')
+        [IO.File]::WriteAllText($tmp, $boot, [Text.Encoding]::ASCII)
+        [IO.File]::SetAttributes($tmp, [IO.FileAttributes]::Temporary)
+        $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        if (-not (Test-Path -LiteralPath $ps)) { $ps = Join-Path $PSHOME 'powershell.exe' }
+        $wtArgs = '-- "' + $ps + '" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + $tmp + '"'
+        foreach ($ra in $rawArgs) { $wtArgs += ' ' + (Quote-WinArg ([string]$ra)) }
+        try {
+          Start-Process -FilePath $wtPath -ArgumentList $wtArgs | Out-Null
+          return 0
+        } catch { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+      }
+    }
+  }
+
 
   $cwd = (Get-Location).ProviderPath
   if ([string]::IsNullOrEmpty($cwd)) { $cwd = [Environment]::CurrentDirectory }

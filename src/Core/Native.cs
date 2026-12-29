@@ -67,6 +67,8 @@ internal static class Native
   [DllImport("kernel32.dll", SetLastError=true)] internal static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
   [DllImport("kernel32.dll", SetLastError=true)] internal static extern bool CloseHandle(IntPtr h);
   [DllImport("kernel32.dll", SetLastError=true)] internal static extern IntPtr GetCurrentProcess();
+  [DllImport("kernel32.dll", SetLastError=true)] internal static extern IntPtr GetStdHandle(int n);
+  [DllImport("kernel32.dll", SetLastError=true)] internal static extern bool DuplicateHandle(IntPtr hSourceProcess, IntPtr hSource, IntPtr hTargetProcess, out IntPtr hTarget, uint access, bool inherit, uint options);
   [DllImport("kernel32.dll", SetLastError=true, EntryPoint="CreateProcessW", CharSet=CharSet.Unicode, ExactSpelling=true)] internal static extern bool CreateProcessW(string app, StringBuilder cmdline, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string cwd, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
   [DllImport("kernel32.dll")] internal static extern uint ResumeThread(IntPtr h);
   [DllImport("kernel32.dll", SetLastError=true)] internal static extern bool TerminateProcess(IntPtr h, uint code);

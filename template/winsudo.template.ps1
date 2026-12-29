@@ -161,11 +161,54 @@ Default: SYSTEM user with all documented privileges and well-known groups.
     }
   }
 
+  # Attach mode: bootstrap inside Windows Terminal spawns tokenized shell in same console.
   if (-not ('WinSudo.Elevator' -as [type])) {
     Add-Type -TypeDefinition @'
 //__CSHARP_SOURCE__
 '@
   }
+
+  if ($env:WINSUDO_ATTACH -eq '1') {
+    $cwd = (Get-Location).ProviderPath
+    if ([string]::IsNullOrEmpty($cwd)) { $cwd = [Environment]::CurrentDirectory }
+    return [WinSudo.Elevator]::Launch($access, $useAllToken, $enableAllPrivs, '', $cwd, $true, 'powershell')
+  }
+
+  # Default interactive (no command, no -e): launch Windows Terminal normally (current user),
+  # with a temp bootstrap that spawns the tokenized shell inside the WT tab.
+  if (-not $execMode -and $cmdParts.Count -eq 0) {
+    $wantWt = $false
+    if ([string]::IsNullOrEmpty($shellPref)) {
+      $ev = $env:WINSUDO_SHELL
+      if ([string]::IsNullOrEmpty($ev) -or $ev.Trim().ToLowerInvariant() -eq 'auto' -or $ev.Trim().ToLowerInvariant() -eq 'wt' -or $ev.Trim().ToLowerInvariant() -eq 'windowsterminal') { $wantWt = $true }
+    } elseif ($shellPref -eq 'wt') { $wantWt = $true }
+    if ($wantWt) {
+      $wtPath = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\wt.exe'
+      if (-not (Test-Path -LiteralPath $wtPath)) {
+        $wc = Get-Command 'wt.exe' -ErrorAction SilentlyContinue
+        if ($wc) { $wtPath = $wc.Source } else { $wtPath = '' }
+      }
+      if (-not [string]::IsNullOrEmpty($wtPath) -and (Test-Path -LiteralPath $wtPath)) {
+        $body = (Get-Item function:Invoke-WinSudo).ScriptBlock.ToString()
+        $boot = 'Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue' + "`n" +
+          'function global:Invoke-WinSudo {' + "`n" + $body + "`n}`n" +
+          "`$env:WINSUDO_ATTACH='1'`n" +
+          '$r=Invoke-WinSudo @args' + "`n" + 'if($r -ne 0){exit $r}' + "`n"
+        $tmp = Join-Path ([IO.Path]::GetTempPath()) ('winsudo-wt-' + [Guid]::NewGuid().ToString('N') + '.ps1')
+        [IO.File]::WriteAllText($tmp, $boot, [Text.Encoding]::ASCII)
+        [IO.File]::SetAttributes($tmp, [IO.FileAttributes]::Temporary)
+        $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        if (-not (Test-Path -LiteralPath $ps)) { $ps = Join-Path $PSHOME 'powershell.exe' }
+        $wtArgs = '-- "' + $ps + '" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + $tmp + '"'
+        foreach ($ra in $rawArgs) { $wtArgs += ' ' + (Quote-WinArg ([string]$ra)) }
+        try {
+          Start-Process -FilePath $wtPath -ArgumentList $wtArgs | Out-Null
+          return 0
+        } catch { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+      }
+    }
+  }
+
 
   $cwd = (Get-Location).ProviderPath
   if ([string]::IsNullOrEmpty($cwd)) { $cwd = [Environment]::CurrentDirectory }

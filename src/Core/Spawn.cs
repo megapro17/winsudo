@@ -181,13 +181,19 @@ internal static class ProcessLauncher
     if (exec)
     {
       stage = 0;
-      if (command.Length == 0) { stage = 6; return 125; }
       string pref = NormalizeShell(shellPref);
       if (pref.Length == 0) pref = NormalizeShell(Environment.GetEnvironmentVariable("WINSUDO_SHELL"));
-      if (pref == "wt") { stage = 8; return 125; }
+      if (pref == "wt" && command.Length > 0) { stage = 8; return 125; }
       string app;
       string line;
-      if (pref == "powershell" || pref == "pwsh")
+      bool attach = (command.Length == 0);
+      if (attach)
+      {
+        app = FindPowerShell();
+        if (string.IsNullOrEmpty(app)) { stage = 6; return 125; }
+        line = QuoteArg(app) + " -NoLogo -NoProfile -NoExit -Command \"Write-Host 'winsudo: SYSTEM all-access token'\"";
+      }
+      else if (pref == "powershell" || pref == "pwsh")
       {
         app = pref == "pwsh" ? FindPwsh() : FindPowerShell();
         if (string.IsNullOrEmpty(app)) { stage = 6; return 125; }
@@ -203,10 +209,29 @@ internal static class ProcessLauncher
       StringBuilder ec = new StringBuilder(line);
       STARTUPINFO esi = new STARTUPINFO();
       esi.cb = Marshal.SizeOf(typeof(STARTUPINFO));
-      esi.dwFlags = 1;
-      esi.wShowWindow = 0;
+      IntPtr dupIn = IntPtr.Zero, dupOut = IntPtr.Zero, dupErr = IntPtr.Zero;
+      IntPtr me = Native.GetCurrentProcess();
+      if (attach)
+      {
+        Native.DuplicateHandle(me, Native.GetStdHandle(-10), me, out dupIn, 0, true, 2);
+        Native.DuplicateHandle(me, Native.GetStdHandle(-11), me, out dupOut, 0, true, 2);
+        Native.DuplicateHandle(me, Native.GetStdHandle(-12), me, out dupErr, 0, true, 2);
+        esi.dwFlags = 0x100;
+        esi.hStdInput = dupIn;
+        esi.hStdOutput = dupOut;
+        esi.hStdError = dupErr;
+      }
+      else
+      {
+        esi.dwFlags = 1;
+        esi.wShowWindow = 0;
+      }
       PROCESS_INFORMATION epi;
-      if (!Native.CreateProcessW(app, ec, IntPtr.Zero, IntPtr.Zero, true, 0x00000004, IntPtr.Zero, cwd, ref esi, out epi))
+      bool created = Native.CreateProcessW(app, ec, IntPtr.Zero, IntPtr.Zero, true, 0x00000004, IntPtr.Zero, cwd, ref esi, out epi);
+      if (dupIn != IntPtr.Zero) Native.CloseHandle(dupIn);
+      if (dupOut != IntPtr.Zero) Native.CloseHandle(dupOut);
+      if (dupErr != IntPtr.Zero) Native.CloseHandle(dupErr);
+      if (!created)
       {
         stage = 6; return 125;
       }
