@@ -52,6 +52,7 @@ winsudo.exe -e --shell pwsh "whoami /all"
 | Переменная | Значение |
 |---|---|
 | `WINSUDO_SHELL` | `auto` / `wt` / `powershell` / `pwsh` / `cmd` — выбор оболочки (CLI `--shell` важнее) |
+| `WINSUDO_DESKTOP` | имя desktop, на котором создать процесс (`CreateDesktopW` / `CreateProcess` с `lpDesktop`) |
 
 ```powershell
 $env:WINSUDO_SHELL='cmd'
@@ -100,7 +101,10 @@ dotnet run --project tools/WinSudo.Build -- --bundle-only # только winsudo
 существующий пользовательский shell/COM-фабрика (`explorer.exe /factory,{...} -Embedding`).
 Проверено в VM: даже при запуске из-под SYSTEM-токена новый factory-процесс получает обычный
 пользовательский токен (`Администратор`), поэтому окно Проводника работает без all-access прав
-(например, на `C:\System Volume Information` может быть «Отказано в доступе»).
+(например, на `C:\System Volume Information` может быть «Отказано в доступе»). Запуск на
+отдельном desktop через `WINSUDO_DESKTOP` + `CreateDesktopW`/`SwitchDesktop` тоже проверялся:
+desktop создаётся и переключается, но factory-процесс Проводника всё равно наследует
+пользовательский токен, пока жив пользовательский shell.
 
 Для GUI-доступа к защищённым файлам запускайте отдельное приложение через winsudo
 (`7zFM.exe`, `notepad.exe`, Total Commander и т.п.). Чтобы получить именно Проводник под
