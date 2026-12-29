@@ -79,9 +79,3 @@ dotnet run --project tools/WinSudo.Build -- --bundle-only # только winsudo
 
 Структура: `src/Core/*.cs` — общее ядро (C# 5), `src/Program.cs` — exe, `template/` — PS-обёртка,
 `tools/WinSudo.Build/` — C#-бандлер. `winsudo.ps1` генерируется бандлером.
-
-## Проверено
-
-- Windows 10 LTSC (dockurr/windows): ps1 и exe `-e` → SYSTEM `S-1-5-18`, привилегии и группы
-  all-access, exit code 42/7, флаги `-a`, `-k`, `-t`.
-- Windows 11 Pro: 35 включённых привилегий у all-access токена, `-e`, `-a`, `--ps`.
